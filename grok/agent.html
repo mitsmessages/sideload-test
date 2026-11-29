@@ -251,7 +251,7 @@ async function agentLoop() {
       const r = await fetch(API + '/chat/completions', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: [{ role: 'system', content: window.OFFICIAL_WORD_PROMPT }, ...history], tools: TOOLS })
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: ADDENDUM + '\n\n' + window.OFFICIAL_WORD_PROMPT }, ...history], tools: TOOLS })
       });
       think(false);
       if (r.status === 401) { reauth('Token expired — sign out and sign in again.'); break; }
@@ -291,6 +291,14 @@ async function agentLoop() {
 }
 
 // ---------------- tools ----------------
+const ADDENDUM = `# Environment addendum (this client)
+The tools actually available to you in this session are:
+search_doc_text, read_doc_section, edit_doc_text, insert_text, insert_table, insert_image (mermaid),
+edit_doc_list, ask_user_question, plan_steps, execute_office_js, read_pictures (vision on embedded images),
+format_paragraphs, insert_page_break, refresh_doc_state.
+Tools mentioned elsewhere (propose_doc_edits, explain_edits, verify_doc, verify_doc_visual, imagine_image, read_plugin_file, collapse_blank_paragraphs) are NOT available — accomplish their intent with the tools above instead (e.g. staged edits via edit_doc_text, image requests explained to the user).
+Professional formatting: use format_paragraphs for consistent styles/fonts/spacing (e.g. body Calibri 11, spacingAfter 6, justified body; Title style + Heading1/2/3 hierarchy), insert_page_break for section starts, and give tables a clean look (bold header row is automatic; keep columns narrow and meaningful).`;
+
 const TOOLS = [
   { type: 'function', function: { name: 'search_doc_text', description: 'Locate a phrase anywhere in the document; returns paragraphIndex and snippet for each match. Use to find text by content before editing.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
   { type: 'function', function: { name: 'read_doc_section', description: 'Read a heading and its following paragraphs. Returns each paragraph index, text and style. Use to read exact text before edit_doc_text.', parameters: { type: 'object', properties: { heading: { type: 'string' }, maxParagraphs: { type: 'number' } }, required: ['heading'] } } },
@@ -302,6 +310,8 @@ const TOOLS = [
   { type: 'function', function: { name: 'ask_user_question', description: 'Present options to gather user preferences before starting work (tone, scope, approach). One question per call.', parameters: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['question', 'options'] } } },
   { type: 'function', function: { name: 'plan_steps', description: 'Show the user a short progress plan for multi-step work. Call once with the ordered step list.', parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' } } }, required: ['steps'] } } },
   { type: 'function', function: { name: 'execute_office_js', description: 'Run Office.js JavaScript inside Word.run() for formatting/structural edits other tools cannot do. `context` is in scope — use context.document. Await context.sync() before reading loaded values.', parameters: { type: 'object', properties: { code: { type: 'string' }, explanation: { type: 'string' } }, required: ['code'] } } },
+  { type: 'function', function: { name: 'format_paragraphs', description: 'Apply professional formatting to paragraphs: built-in styles (Title/Heading1-3/Normal/Quote/IntenseQuote), font family/size, bold/italic, alignment, spacing, color, and page breaks. Use to give the document a consistent professional look — e.g. set every Heading1, normalize body font to Calibri 11, justify body text.', parameters: { type: 'object', properties: { paragraphIndex: { type: 'number', description: 'single paragraph; omit to apply to the whole document' }, styleBuiltIn: { type: 'string', description: 'Title|Heading1|Heading2|Heading3|Normal|Quote|IntenseQuote|ListBullet|ListNumber|Subtitle' }, fontName: { type: 'string' }, fontSize: { type: 'number', description: 'points' }, bold: { type: 'boolean' }, italic: { type: 'boolean' }, align: { type: 'string', description: 'left|center|right|justified' }, spacingAfter: { type: 'number', description: 'points after paragraph' }, spacingBefore: { type: 'number' }, color: { type: 'string', description: 'hex like 1F3864' }, pageBreakAfter: { type: 'boolean' } }, required: [] } } },
+  { type: 'function', function: { name: 'insert_page_break', description: 'Insert a page break (start new page), optionally before a given paragraph index. Use for chapter/section starts and putting content on its own page.', parameters: { type: 'object', properties: { beforeParagraphIndex: { type: 'number' } }, required: [] } } },
   { type: 'function', function: { name: 'read_pictures', description: 'Extract the actual images embedded in the document (screenshots, diagrams, charts pasted as pictures) and send them to you as vision input. Returns base64 images the user can then be asked about. Use whenever the user asks about a picture, diagram, chart, or screenshot in the document.', parameters: { type: 'object', properties: { maxImages: { type: 'number', description: 'max images to extract, default 3' } }, required: [] } } },
   { type: 'function', function: { name: 'refresh_doc_state', description: 'Re-read the document outline/state after edits, so later operations anchor correctly.', parameters: { type: 'object', properties: {} } } }
 ];
@@ -472,6 +482,39 @@ async function runTool(name, a) {
     }
     if (!imgs.length) return { success: false, error: 'Could not extract image bytes (getBase64ImageSlice unsupported in this host).' };
     return { success: true, _vision: imgs, imagesFound: imgs.length };
+  });
+
+  if (name === 'format_paragraphs') return await Word.run(async c => {
+    const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
+    const targets = a.paragraphIndex !== undefined
+      ? [ps.items[Math.min(a.paragraphIndex, ps.items.length - 1)]]
+      : ps.items;
+    for (const p of targets) {
+      if (a.styleBuiltIn) { try { p.styleBuiltIn = Word.BuiltInStyleName[a.styleBuiltIn] || a.styleBuiltIn; } catch (e) {} }
+      const f = p.font;
+      if (a.fontName) f.name = a.fontName;
+      if (a.fontSize) f.size = a.fontSize;
+      if (a.bold !== undefined) f.bold = a.bold;
+      if (a.italic !== undefined) f.italic = a.italic;
+      if (a.color) f.color = a.color;
+      if (a.align) p.alignment = { left: 'Left', center: 'Centered', right: 'Right', justified: 'Justified' }[a.align] || a.align;
+      if (a.spacingAfter !== undefined) p.spaceAfter = a.spacingAfter;
+      if (a.spacingBefore !== undefined) p.spaceBefore = a.spacingBefore;
+      if (a.pageBreakAfter) p.insertBreak && p.insertBreak('Page', 'After');
+    }
+    await c.sync();
+    return { success: true, paragraphsAffected: targets.length };
+  });
+
+  if (name === 'insert_page_break') return await Word.run(async c => {
+    const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
+    const anchor = a.beforeParagraphIndex !== undefined
+      ? ps.items[Math.min(a.beforeParagraphIndex, ps.items.length - 1)]
+      : null;
+    if (anchor) anchor.insertBreak('Page', 'Before');
+    else c.document.body.insertBreak('Page', 'End');
+    await c.sync();
+    return { success: true };
   });
 
   if (name === 'refresh_doc_state') return { success: true, state: await docState() };
