@@ -61,7 +61,8 @@ const psScript = [
   "Write-Host \"Open: $($d.verification_uri)  code: $($d.user_code)\";",
   "Start-Process $d.verification_uri_complete;",
   "while($true){ Start-Sleep 5; try{ $t=Invoke-RestMethod -Method Post -Uri 'https://auth.x.ai/oauth2/token' -ContentType 'application/x-www-form-urlencoded' -Body \"grant_type=urn:ietf:params:oauth:grant-type:device_code&client_id=$cid&device_code=$($d.device_code)\"; break } catch{ if($_.ErrorDetails.Message -notmatch 'authorization_pending|slow_down'){ Write-Host $_.ErrorDetails.Message; break } } };",
-  "Write-Host ('TOKEN: ' + $t.access_token)"
+  "Set-Clipboard $t.access_token;",
+  "Write-Host 'Token copied to clipboard - switch to Word and press Ctrl+V in the token box.'"
 ].join(' ');
 $('psScript').textContent = psScript;
 $('copyPs').onclick = () => navigator.clipboard.writeText(psScript);
@@ -103,6 +104,9 @@ $('signout').onclick = () => reauth('Signed out. Run the PowerShell script again
 
 // ---------------- agent loop ----------------
 $('send').onclick = send;
+$('prompt').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
 async function send() {
   const p = $('prompt').value.trim(); if (!p || !token) return;
   $('prompt').value = '';
