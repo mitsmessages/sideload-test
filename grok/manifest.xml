@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp
+  xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:type="TaskPaneApp">
+  <Id>3c9d2e11-8a44-4b1f-9c7d-51a6b2f0e8d3</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>Grok Office (custom)</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Grok Office" />
+  <Description DefaultValue="Grok agent sidebar for Word and Excel — device-code OAuth login, review/create/edit." />
+  <IconUrl DefaultValue="https://cdn-icons-png.flaticon.com/32/1346/1346370.png" />
+  <AppDomains>
+    <AppDomain>https://mitsmessages.github.io</AppDomain>
+    <AppDomain>https://cli-chat-proxy.grok.com</AppDomain>
+    <AppDomain>https://auth.x.ai</AppDomain>
+    <AppDomain>https://accounts.x.ai</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Document" />
+    <Host Name="Workbook" />
+  </Hosts>
+  <Requirements>
+    <Sets DefaultMinVersion="1.1">
+      <Set Name="WordApi" MinVersion="1.1" />
+      <Set Name="ExcelApi" MinVersion="1.1" />
+    </Sets>
+  </Requirements>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://mitsmessages.github.io/sideload-test/grok/taskpane.html" />
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>
