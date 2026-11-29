@@ -4,7 +4,7 @@
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:type="TaskPaneApp">
   <Id>16869670-5328-4f30-8416-0afdfc8f55f9</Id>
-  <Version>1.0.3.0</Version>
+  <Version>1.0.4.0</Version>
   <ProviderName>Grok Office (custom)</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Grok Office" />
@@ -22,7 +22,7 @@
     <Host Name="Workbook" />
   </Hosts>
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://mitsmessages.github.io/sideload-test/grok/agent.html" />
+    <SourceLocation DefaultValue="https://mitsmessages.github.io/sideload-test/grok/agent.html?v=2" />
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
 </OfficeApp>
