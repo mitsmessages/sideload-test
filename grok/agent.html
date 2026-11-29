@@ -132,7 +132,7 @@
 // auto-reload guard: if the freshly served HTML has a different VERSION than the
 // copy that ran last time, reload once to clear any stale cached UI
 try {
-  const V = '3.2';
+  const V = '3.3';
   if (localStorage.getItem('agentVer') && localStorage.getItem('agentVer') !== V && !sessionStorage.getItem('reloadedOnce')) {
     sessionStorage.setItem('reloadedOnce', '1');
     location.reload();
@@ -140,7 +140,7 @@ try {
 } catch (e) {}
 const API = 'https://api.x.ai/v1';
 const CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
-const VERSION = '3.2 · vision via OOXML package route';
+const VERSION = '3.3 · done-signal, plan auto-tick, working indicator';
 const $ = id => document.getElementById(id);
 const psScript = [
   "$cid='" + CLIENT_ID + "';",
@@ -262,6 +262,7 @@ async function send() {
 }
 async function agentLoop() {
   busy = true; setBusy(true);
+  let opsCount = 0;
   for (let hop = 0; hop < 25; hop++) {
     let j;
     think(true);
@@ -282,6 +283,7 @@ async function agentLoop() {
     if (msg.content) assistantTurn(msg.content);
     const calls = msg.tool_calls || [];
     if (!calls.length) break;
+    opsCount += calls.length;
     for (const c of calls) {
       let args = {};
       try { args = JSON.parse(c.function.arguments || '{}'); } catch (e) {}
@@ -306,6 +308,7 @@ async function agentLoop() {
     }
   }
   busy = false; setBusy(false);
+  if (opsCount > 0 && !history.some(m => m.role === 'assistant' && m.content)) note('✓ Done — ' + opsCount + ' action' + (opsCount > 1 ? 's' : '') + ' applied to the document.');
 }
 
 // ---------------- tools ----------------
@@ -315,7 +318,8 @@ search_doc_text, read_doc_section, edit_doc_text, insert_text, insert_table, ins
 edit_doc_list, ask_user_question, plan_steps, execute_office_js, read_pictures (vision on embedded images),
 format_paragraphs, insert_page_break, imagine_image (AI image generation), verify_doc_visual (render pages and visually review), refresh_doc_state.
 Tools mentioned elsewhere (propose_doc_edits, explain_edits, verify_doc, read_plugin_file, collapse_blank_paragraphs) are NOT available — accomplish their intent with the tools above instead (e.g. staged edits via edit_doc_text).
-Professional formatting: use format_paragraphs for consistent styles/fonts/spacing (e.g. body Calibri 11, spacingAfter 6, justified body; Title style + Heading1/2/3 hierarchy), insert_page_break for section starts, and give tables a clean look (bold header row is automatic; keep columns narrow and meaningful).`;
+Professional formatting: use format_paragraphs for consistent styles/fonts/spacing (e.g. body Calibri 11, spacingAfter 6, justified body; Title style + Heading1/2/3 hierarchy), insert_page_break for section starts, and give tables a clean look (bold header row is automatic; keep columns narrow and meaningful).
+End-of-turn signal: when the requested work is complete (all tools done), ALWAYS finish with a short plain-text summary — what was done and what is next, 1-3 sentences. Never end a turn with only tool calls; the user needs to know the work is finished. If work is long, say where you are midway only when pausing for user input.`;
 
 const TOOLS = [
   { type: 'function', function: { name: 'search_doc_text', description: 'Locate a phrase anywhere in the document; returns paragraphIndex and snippet for each match. Use to find text by content before editing.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
@@ -768,6 +772,13 @@ function stepDone(st) {
   st.classList.add('done');
   st.querySelector('.ic').textContent = '✓';
   currentSteps = null;
+  // auto-tick the plan list: mark the first still-pending ○ step as done
+  const pending = Array.from($('chat').querySelectorAll('.steps .step'))
+    .filter(s => s.querySelector('.ic').textContent === '○');
+  if (pending.length) {
+    pending[0].classList.add('done');
+    pending[0].querySelector('.ic').textContent = '✓';
+  }
   scrollEnd();
 }
 function note(t) {
@@ -778,7 +789,7 @@ function note(t) {
 function think(on) {
   if (on && !thinkingEl) {
     thinkingEl = document.createElement('div'); thinkingEl.className = 'sysnote';
-    thinkingEl.innerHTML = '<span class="thinking"><i></i><i></i><i></i></span>';
+    thinkingEl.innerHTML = '<span class="thinking"><i></i><i></i><i></i></span> Working…';
     $('chat').appendChild(thinkingEl); scrollEnd();
   } else if (!on && thinkingEl) { thinkingEl.remove(); thinkingEl = null; }
 }
