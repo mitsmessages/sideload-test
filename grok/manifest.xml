@@ -27,7 +27,7 @@
     </Sets>
   </Requirements>
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://mitsmessages.github.io/sideload-test/grok/taskpane.html" />
+    <SourceLocation DefaultValue="https://mitsmessages.github.io/sideload-test/grok/agent.html" />
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
 </OfficeApp>
