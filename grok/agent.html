@@ -2,99 +2,117 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Grok Office</title>
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <title>Grok</title>
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <script src="./prompt.js"></script>
+  <script>document.write('<script src="./prompt.js?v=' + Date.now() + '"><\/script>');</script>
   <style>
     :root {
-      --bg: #ffffff; --fg: #17181c; --muted: #6b7280; --line: #e8e8ec;
-      --bubble-user: #f1f2f4; --accent: #17181c; --chip: #f6f6f8;
+      --bg: #ffffff; --fg: #141519; --muted: #70727a; --line: #ebebee;
+      --chip: #f5f5f7; --user-bubble: #eff0f2;
     }
     * { box-sizing: border-box; }
     html, body { background: var(--bg); color: var(--fg); }
-    body { font-family: 'Segoe UI', -apple-system, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; font-size: 14px; }
-    button { cursor: pointer; }
+    body { font-family: 'Segoe UI', -apple-system, 'Helvetica Neue', sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; font-size: 14px; -webkit-font-smoothing: antialiased; }
+    button { cursor: pointer; border: 0; background: none; font-family: inherit; }
 
-    header {
-      padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      border-bottom: 1px solid var(--line); background: var(--bg); flex: none;
-    }
-    header b { font-size: 14px; letter-spacing: -0.2px; }
-    select { font-size: 11.5px; max-width: 140px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; background: var(--bg); color: var(--fg); }
-    #signout { font-size: 11px; padding: 4px 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); transition: all .15s; }
-    #signout:hover { color: var(--fg); border-color: #c9c9cf; }
+    header { flex: none; padding: 10px 12px 10px 14px; display: flex; align-items: center; gap: 8px; }
+    .wordmark { font-weight: 700; font-size: 16px; letter-spacing: -0.3px; }
+    .spacer { flex: 1; }
+    select { font-size: 11px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 5px; background: var(--bg); color: var(--muted); max-width: 130px; outline: none; }
+    #signout { font-size: 10.5px; color: var(--muted); padding: 4px 8px; border-radius: 8px; transition: background .15s; }
+    #signout:hover { background: var(--chip); color: var(--fg); }
 
-    #chat { flex: 1; overflow-y: auto; padding: 14px 14px 6px; font-size: 13.5px; line-height: 1.5; scroll-behavior: smooth; }
-    .msg { margin: 10px 0; white-space: pre-wrap; word-wrap: break-word; animation: fadein .25s ease; }
-    @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-    .user {
-      background: var(--bubble-user); margin-left: 36px; padding: 9px 12px;
-      border-radius: 16px 16px 4px 16px; display: inline-block; max-width: 92%;
-    }
-    .assistant { padding: 2px 2px; margin: 14px 0; }
-    .tool {
-      font-size: 11px; color: var(--muted); margin: 6px 0 6px 4px; font-family: Consolas, 'Segoe UI', monospace;
-      background: var(--chip); border-radius: 10px; padding: 3px 9px; display: table; animation: fadein .2s ease;
-    }
-    .sys { font-size: 11.5px; color: var(--muted); text-align: center; margin: 10px 0; }
-    .assistant:empty, .msg:empty { display: none; }
+    #chat { flex: 1; overflow-y: auto; padding: 4px 16px 8px; line-height: 1.55; font-size: 13.5px; scroll-behavior: smooth; }
+    .empty { display: flex; flex-direction: column; align-items: center; padding-top: 34px; gap: 14px; }
+    .empty .logo { width: 44px; height: 44px; border-radius: 50%; background: var(--fg); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; }
+    .empty .sugs { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 300px; }
+    .sug { border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 12.5px; text-align: left; color: var(--fg); background: var(--bg); transition: background .15s, border-color .15s; }
+    .sug:hover { background: var(--chip); border-color: #d9d9de; }
+    .sug small { color: var(--muted); display: block; font-size: 10.5px; margin-top: 1px; }
 
-    #inputbar { flex: none; padding: 8px 12px 12px; }
-    .inputwrap {
-      display: flex; align-items: flex-end; gap: 6px;
-      border: 1px solid var(--line); border-radius: 22px; padding: 8px 8px 8px 14px;
-      transition: border-color .15s, box-shadow .15s; background: var(--bg);
+    .turn { margin: 14px 0; animation: rise .22s ease; }
+    @keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+    .turn.user .bubble {
+      background: var(--user-bubble); margin-left: 40px; padding: 9px 13px;
+      border-radius: 18px 18px 6px 18px; display: inline-block; max-width: 94%;
+      white-space: pre-wrap; word-wrap: break-word;
     }
-    .inputwrap:focus-within { border-color: #b9b9c2; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
-    #prompt { flex: 1; resize: none; border: 0; outline: 0; font-size: 13.5px; font-family: inherit; max-height: 96px; min-height: 20px; background: transparent; color: var(--fg); line-height: 1.4; }
+    .turn.assistant .body { white-space: pre-wrap; word-wrap: break-word; }
+    .turn.assistant .body b { font-weight: 600; }
+    .steps { margin: 6px 0 2px; }
+    .step { font-size: 11.5px; color: var(--muted); padding: 3px 0 3px 2px; display: flex; gap: 6px; align-items: baseline; animation: rise .2s ease; }
+    .step .ic { color: #8a8d95; flex: none; }
+    .step.done .ic { color: #1a7f37; }
+    .sysnote { font-size: 11.5px; color: var(--muted); text-align: center; margin: 12px 0; white-space: pre-wrap; }
+    .thinking { display: inline-flex; gap: 4px; padding: 6px 2px; }
+    .thinking i { width: 5px; height: 5px; border-radius: 50%; background: #b6b8bf; animation: pulse 1.2s infinite ease-in-out; }
+    .thinking i:nth-child(2) { animation-delay: .18s; }
+    .thinking i:nth-child(3) { animation-delay: .36s; }
+    @keyframes pulse { 0%, 70%, 100% { opacity: .35; transform: none; } 35% { opacity: 1; transform: translateY(-2px); } }
+
+    #inputbar { flex: none; padding: 6px 12px 12px; }
+    .pill {
+      display: flex; align-items: flex-end; gap: 4px;
+      border: 1px solid var(--line); border-radius: 24px; padding: 7px 6px 7px 14px; background: var(--bg);
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .pill:focus-within { border-color: #c9c9d0; box-shadow: 0 3px 12px rgba(0,0,0,.05); }
+    #prompt { flex: 1; resize: none; border: 0; outline: 0; font-size: 13.5px; font-family: inherit; line-height: 1.45; max-height: 110px; background: transparent; color: var(--fg); }
     #send {
-      width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--accent); color: #fff;
-      font-size: 14px; display: flex; align-items: center; justify-content: center; flex: none;
-      transition: opacity .15s, transform .1s;
+      width: 30px; height: 30px; border-radius: 50%; background: var(--fg); color: #fff; font-size: 14px;
+      display: flex; align-items: center; justify-content: center; flex: none; transition: transform .1s, opacity .15s;
     }
-    #send:active { transform: scale(.92); }
-    #send:disabled { opacity: .35; }
-    .busy { opacity: .55; pointer-events: none; }
+    #send:hover { opacity: .85; }
+    #send:disabled { opacity: .3; }
+    #send:active { transform: scale(.9); }
 
     #login {
-      position: absolute; inset: 0; background: var(--bg); display: none; flex-direction: column;
-      justify-content: center; padding: 24px; gap: 10px; z-index: 5; font-size: 13px;
+      position: absolute; inset: 0; background: var(--bg); z-index: 9; display: none;
+      flex-direction: column; justify-content: center; padding: 26px; gap: 10px; font-size: 13px;
     }
-    #login h3 { margin: 0 0 2px; font-size: 16px; }
-    #login p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
-    #login textarea { height: 60px; font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-family: Consolas, monospace; resize: none; outline: 0; }
-    #login textarea:focus { border-color: #b9b9c2; }
-    #login code {
-      font-size: 10px; background: var(--chip); padding: 10px; display: block; overflow-x: auto;
-      user-select: all; white-space: pre-wrap; border-radius: 10px; border: 1px solid var(--line); line-height: 1.45;
-    }
-    #login button { border: 1px solid var(--line); border-radius: 18px; padding: 7px 16px; background: var(--bg); align-self: flex-start; transition: all .15s; }
-    #login button:hover { background: var(--chip); }
-    #saveToken { background: var(--accent) !important; color: #fff !important; border: 0 !important; }
-    #login .err { color: #c02626; font-size: 12px; }
+    #login .logo { width: 46px; height: 46px; border-radius: 50%; background: var(--fg); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+    #login h3 { margin: 0; font-size: 16px; }
+    #login p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    #login textarea { height: 58px; font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-family: Consolas, monospace; resize: none; outline: none; }
+    #login textarea:focus { border-color: #c9c9d0; }
+    #login code { font-size: 10px; background: var(--chip); border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: block; overflow-x: auto; user-select: all; white-space: pre-wrap; line-height: 1.5; max-height: 110px; overflow-y: auto; }
+    #login .row { display: flex; gap: 8px; }
+    #login .row button { border: 1px solid var(--line); border-radius: 18px; padding: 7px 15px; font-size: 12px; transition: background .15s; }
+    #login .row button:hover { background: var(--chip); }
+    #saveToken { background: var(--fg); color: #fff; }
+    #saveToken:hover { background: var(--fg) !important; }
+    .err { color: #c02626; font-size: 12px; }
   </style>
 </head>
 <body>
   <header>
-    <b>Grok <span style="opacity:.5">Office</span></b>
+    <span class="wordmark">Grok</span>
+    <span class="spacer"></span>
     <select id="modelSel"></select>
-    <button id="signout" style="font-size:11px; padding:2px 8px" title="Sign out">⏏ Sign out</button>
+    <button id="signout" title="Sign out">Sign out</button>
   </header>
-  <div id="chat"><div class="sys">Agent mode — same tool loop as the official Grok for Word add-in.</div></div>
+
+  <div id="chat"></div>
+
   <div id="inputbar">
-    <div class="inputwrap">
-      <textarea id="prompt" rows="1" placeholder="Build anything…"></textarea>
+    <div class="pill">
+      <textarea id="prompt" rows="1" placeholder="Build anything..."></textarea>
       <button id="send" title="Send">↑</button>
     </div>
   </div>
 
   <div id="login">
+    <div class="logo">G</div>
     <h3>Sign in to Grok</h3>
-    <p style="font-size:12px">Run this once in PowerShell, approve the device login, and paste the printed access token:</p>
+    <p>Run this once in PowerShell (nothing to install). It opens the xAI device login for your Grok account, then copies the token to your clipboard.</p>
     <code id="psScript">…</code>
-    <button id="copyPs">Copy script</button>
-    <textarea id="tokenBox" placeholder="access token (eyJ…)"></textarea>
-    <button id="saveToken">Save &amp; continue</button>
+    <div class="row">
+      <button id="copyPs">Copy script</button>
+      <button id="saveToken">Save &amp; continue</button>
+    </div>
+    <textarea id="tokenBox" placeholder="Paste token here (Ctrl+V)…"></textarea>
     <div class="err" id="loginErr"></div>
   </div>
 
@@ -117,37 +135,62 @@ $('copyPs').onclick = () => navigator.clipboard.writeText(psScript);
 let token = localStorage.getItem('grokToken') || '';
 let model = localStorage.getItem('grokModel') || '';
 let history = [];
+let thinkingEl = null;
+let busy = false;
 
-Office.onReady(() => { token ? boot() : ($('login').style.display = 'flex'); });
+Office.onReady(() => { token ? boot() : showLogin(''); });
+
+function showLogin(err) {
+  $('login').style.display = 'flex';
+  $('loginErr').textContent = err || '';
+}
 $('saveToken').onclick = () => {
   token = $('tokenBox').value.trim();
   if (!token) return;
   localStorage.setItem('grokToken', token);
+  $('login').style.display = 'none';
   boot();
 };
+$('signout').onclick = () => {
+  token = ''; model = ''; history = [];
+  localStorage.removeItem('grokToken'); localStorage.removeItem('grokModel');
+  $('chat').innerHTML = '';
+  showLogin('Signed out. Run the PowerShell script again for a fresh token.');
+};
+
 async function boot() {
-  $('login').style.display = 'none';
-  sys('Verifying token…');
   try {
     const r = await fetch(API + '/language-models', { headers: { Authorization: 'Bearer ' + token } });
-    if (r.status === 401) return reauth('Token rejected (401).');
+    if (r.status === 401) return reauth('Token rejected (401) — sign out and sign in again.');
     const j = await r.json();
     const ids = (j.models || []).flatMap(m => [m.id, ...(m.aliases || [])]).filter(Boolean);
-    // prefer short alias names (what the official clients call) over dated snapshot ids
     const prefs = ids.filter(x => /^grok-4(\.\d+)?$/.test(x));
     const list = [...new Set([...(prefs.length ? prefs : ids)])].sort((a, b) => a.length - b.length).slice(0, 12);
     const sel = $('modelSel');
     sel.innerHTML = list.map(x => `<option${x === model ? ' selected' : ''}>${x}</option>`).join('');
     if (!model || !list.includes(model)) { model = list[0]; localStorage.setItem('grokModel', model); }
-    sel.onchange = () => { model = sel.value; localStorage.setItem('grokModel', model); sys('Model: ' + model); };
-    sys('Signed in ✓ — ' + model);
+    sel.onchange = () => { model = sel.value; localStorage.setItem('grokModel', model); };
+    renderEmpty();
   } catch (e) { reauth('Network/CORS error: ' + e.message); }
 }
 function reauth(msg) {
   token = ''; localStorage.removeItem('grokToken');
-  $('login').style.display = 'flex'; $('loginErr').textContent = msg;
+  showLogin(msg);
 }
-$('signout').onclick = () => reauth('Signed out. Run the PowerShell script again to get a new token.');
+function renderEmpty() {
+  $('chat').innerHTML =
+    `<div class="empty">
+       <div class="logo">G</div>
+       <div class="sugs">
+         <button class="sug">Summarize this document<small>Get a quick overview of what's here</small></button>
+         <button class="sug">Format headings consistently<small>Normalize heading levels and styles</small></button>
+       </div>
+     </div>`;
+  document.querySelectorAll('.sug').forEach(b => b.onclick = () => {
+    $('prompt').value = b.firstChild.textContent;
+    $('prompt').focus();
+  });
+}
 
 // ---------------- agent loop ----------------
 $('send').onclick = send;
@@ -156,13 +199,13 @@ $('prompt').addEventListener('keydown', e => {
 });
 $('prompt').addEventListener('input', function () {
   this.style.height = 'auto';
-  this.style.height = Math.min(this.scrollHeight, 96) + 'px';
+  this.style.height = Math.min(this.scrollHeight, 110) + 'px';
 });
-window.addEventListener('resize', () => $('chat').scrollTop = $('chat').scrollHeight);
 async function send() {
-  const p = $('prompt').value.trim(); if (!p || !token) return;
-  $('prompt').value = '';
-  user(p);
+  const p = $('prompt').value.trim();
+  if (!p || !token || busy) return;
+  $('prompt').value = ''; $('prompt').style.height = 'auto';
+  userTurn(p);
   if (history.length === 0) {
     const ctx = await docState();
     if (ctx) history.push({ role: 'system', content: `<system_provided_doc_state>\n${ctx}\n</system_provided_doc_state>` });
@@ -171,36 +214,39 @@ async function send() {
   await agentLoop();
 }
 async function agentLoop() {
-  setBusy(true);
+  busy = true; setBusy(true);
   for (let hop = 0; hop < 25; hop++) {
     let j;
+    think(true);
     try {
       const r = await fetch(API + '/chat/completions', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, messages: [{ role: 'system', content: window.OFFICIAL_WORD_PROMPT }, ...history], tools: TOOLS })
       });
-      if (r.status === 401) { reauth('Token expired.'); break; }
-      if (r.status === 403) { sys('⚠ Not entitled — SuperGrok/Heavy/Business/Enterprise required.'); break; }
-      if (!r.ok) { sys('⚠ API ' + r.status + ': ' + (await r.text()).slice(0, 160)); break; }
+      think(false);
+      if (r.status === 401) { reauth('Token expired — sign out and sign in again.'); break; }
+      if (r.status === 403) { note('⚠ Not entitled — this needs SuperGrok / Heavy / Business / Enterprise (same gate as the official add-in).'); break; }
+      if (!r.ok) { note('⚠ API ' + r.status + ': ' + (await r.text()).slice(0, 160)); break; }
       j = await r.json();
-    } catch (e) { sys('⚠ ' + e.message); break; }
+    } catch (e) { think(false); note('⚠ ' + e.message); break; }
     const msg = j.choices[0].message;
     history.push(msg);
-    if (msg.content) assistant(msg.content);
+    if (msg.content) assistantTurn(msg.content);
     const calls = msg.tool_calls || [];
     if (!calls.length) break;
     for (const c of calls) {
-      tool('⚙ ' + c.function.name);
+      let args = {};
+      try { args = JSON.parse(c.function.arguments || '{}'); } catch (e) {}
+      const step = stepEl(c.function.name);
       let result;
-      try {
-        const args = JSON.parse(c.function.arguments || '{}');
-        result = await runTool(c.function.name, args);
-      } catch (e) { result = { success: false, error: String(e.message || e) }; }
+      try { result = await runTool(c.function.name, args); }
+      catch (e) { result = { success: false, error: String(e.message || e) }; }
+      stepDone(step);
       history.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(result) });
     }
   }
-  setBusy(false);
+  busy = false; setBusy(false);
 }
 
 // ---------------- tools ----------------
@@ -211,10 +257,10 @@ const TOOLS = [
   { type: 'function', function: { name: 'insert_text', description: 'Insert text at the end of the document body, or after a paragraph index. For appending content or building new documents.', parameters: { type: 'object', properties: { text: { type: 'string' }, afterParagraphIndex: { type: 'number' }, styleBuiltIn: { type: 'string', description: 'Title|Heading1|Heading2|Heading3|Normal|ListBullet|ListNumber|Quote' } }, required: ['text'] } } },
   { type: 'function', function: { name: 'insert_table', description: 'Insert a table populated in one call. data is a 2D array; first row becomes the bold header. Inserted at end of body (or after a paragraph index).', parameters: { type: 'object', properties: { data: { type: 'array', items: { type: 'array', items: { type: 'string' } } }, paragraphIndex: { type: 'number' } }, required: ['data'] } } },
   { type: 'function', function: { name: 'insert_image', description: 'Render mermaid diagram code to a PNG and insert it as an inline picture in the document.', parameters: { type: 'object', properties: { mermaid: { type: 'string' }, width: { type: 'number' } }, required: ['mermaid'] } } },
+  { type: 'function', function: { name: 'edit_doc_list', description: 'Create or extend bullet and numbered lists, including multi-level outlines (1. / (a) / (i)). Produces real Word list items. Use for every bullet or numbered list instead of hand-rolled paragraph inserts.', parameters: { type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, level: { type: 'number' } }, required: ['text'] } }, listType: { type: 'string', default: 'bullet' }, afterParagraphIndex: { type: 'number' } }, required: ['items'] } } },
+  { type: 'function', function: { name: 'ask_user_question', description: 'Present options to gather user preferences before starting work (tone, scope, approach). One question per call.', parameters: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['question', 'options'] } } },
+  { type: 'function', function: { name: 'plan_steps', description: 'Show the user a short progress plan for multi-step work. Call once with the ordered step list.', parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' } } }, required: ['steps'] } } },
   { type: 'function', function: { name: 'execute_office_js', description: 'Run Office.js JavaScript inside Word.run() for formatting/structural edits other tools cannot do. `context` is in scope — use context.document. Await context.sync() before reading loaded values.', parameters: { type: 'object', properties: { code: { type: 'string' }, explanation: { type: 'string' } }, required: ['code'] } } },
-  { type: 'function', function: { name: 'edit_doc_list', description: 'Create or extend bullet and numbered lists, including multi-level outlines (1. / (a) / (i)). Produces real Word list items. Use for every bullet or numbered list instead of hand-rolled paragraph inserts.', parameters: { type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, level: { type: 'number', description: 'outline depth starting at 1' } }, required: ['text'] } }, listType: { type: 'string', description: 'bullet or number', default: 'bullet' }, afterParagraphIndex: { type: 'number', description: 'optional: insert after this paragraph index; default end of body' } }, required: ['items'] } } },
-  { type: 'function', function: { name: 'ask_user_question', description: 'Present tappable options to gather user preferences before starting work (tone, scope, approach). One question per call; short label + description options.', parameters: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['question', 'options'] } } },
-  { type: 'function', function: { name: 'plan_steps', description: 'Show the user a short progress plan for multi-step work (building a document, rewriting several sections). Call once with the ordered step list; steps are shown as a checklist in the pane.', parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' } } }, required: ['steps'] } } },
   { type: 'function', function: { name: 'refresh_doc_state', description: 'Re-read the document outline/state after edits, so later operations anchor correctly.', parameters: { type: 'object', properties: {} } } }
 ];
 
@@ -303,13 +349,6 @@ async function runTool(name, a) {
     return { success: true };
   });
 
-  if (name === 'execute_office_js') return await Word.run(async c => {
-    const fn = new Function('context', 'return (async () => {' + a.code + '})()');
-    const result = await fn(c);
-    await c.sync();
-    return { success: true, result: result === undefined ? null : result };
-  });
-
   if (name === 'edit_doc_list') return await Word.run(async c => {
     const body = c.document.body;
     let anchor = null;
@@ -317,7 +356,7 @@ async function runTool(name, a) {
       const ps = body.paragraphs; ps.load('items'); await c.sync();
       anchor = ps.items[Math.min(a.afterParagraphIndex, ps.items.length - 1)];
     }
-    const inserted = [];
+    let count = 0;
     for (const it of (a.items || [])) {
       let para;
       if (anchor) { para = anchor.insertParagraph('', 'After'); anchor = para; }
@@ -328,28 +367,43 @@ async function runTool(name, a) {
         else para.styleBuiltIn = 'ListBullet';
       } catch (e) {}
       if (it.level > 1) { try { para.indentStart = (it.level - 1) * 720; } catch (e) {} }
-      inserted.push(it.text || '');
+      count++;
     }
     await c.sync();
-    return { success: true, count: inserted.length };
+    return { success: true, count };
   });
 
   if (name === 'ask_user_question') {
-    const opts = (a.options || []).map((o, i) => `  ${String.fromCharCode(65 + i)}. ${o}`).join('\n');
-    sys('❓ ' + a.question + '\n' + opts);
-    return { success: true, note: 'Options displayed in chat. The user will answer in their next message; end this turn and wait.' };
+    note('❓ ' + a.question + '\n' + (a.options || []).map((o, i) => '  ' + String.fromCharCode(65 + i) + '. ' + o).join('\n'));
+    return { success: true, note: 'Options shown in chat; wait for the user\'s next message.' };
   }
 
   if (name === 'plan_steps') {
-    sys('📋 Plan:\n' + (a.steps || []).map((s, i) => `  ${i + 1}. ${s}`).join('\n'));
+    const turn = document.createElement('div');
+    turn.className = 'turn assistant';
+    const box = document.createElement('div'); box.className = 'steps';
+    (a.steps || []).forEach(s => {
+      const st = document.createElement('div'); st.className = 'step';
+      st.innerHTML = '<span class="ic">○</span>';
+      st.appendChild(document.createTextNode(s));
+      box.appendChild(st);
+    });
+    turn.appendChild(box); $('chat').appendChild(turn); scrollEnd();
     return { success: true };
   }
+
+  if (name === 'execute_office_js') return await Word.run(async c => {
+    const fn = new Function('context', 'return (async () => {' + a.code + '})()');
+    const result = await fn(c);
+    await c.sync();
+    return { success: true, result: result === undefined ? null : result };
+  });
 
   if (name === 'refresh_doc_state') return { success: true, state: await docState() };
   return { success: false, error: 'unknown tool ' + name };
 }
 
-// ---------------- context injection ----------------
+// ---------------- context ----------------
 async function docState() {
   try {
     return await Word.run(async c => {
@@ -366,17 +420,71 @@ async function docState() {
   } catch (e) { return null; }
 }
 
-// ---------------- UI ----------------
-function user(t) { addEl('user', t); }
-function assistant(t) { addEl('assistant', t); }
-function tool(t) { addEl('tool', t); }
-function sys(t) { addEl('sys', t); }
-function addEl(cls, t) {
-  const el = document.createElement('div');
-  el.className = 'msg ' + cls; el.textContent = t;
-  $('chat').appendChild(el); $('chat').scrollTop = 1e9;
+// ---------------- render helpers (official look) ----------------
+function userTurn(t) {
+  clearEmpty();
+  const d = document.createElement('div'); d.className = 'turn user';
+  d.innerHTML = '<div class="bubble"></div>';
+  d.querySelector('.bubble').textContent = t;
+  $('chat').appendChild(d); scrollEnd();
 }
-function setBusy(b) { ['send', 'prompt'].forEach(i => $(i).classList.toggle('busy', b)); }
+function assistantTurn(t) {
+  clearEmpty();
+  const d = document.createElement('div'); d.className = 'turn assistant';
+  const body = document.createElement('div'); body.className = 'body';
+  body.innerHTML = fmt(t);
+  d.appendChild(body); $('chat').appendChild(d); scrollEnd();
+}
+function fmt(s) {
+  const esc = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return esc.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+const TOOL_LABEL = {
+  search_doc_text: 'Searched the document', read_doc_section: 'Read a section',
+  edit_doc_text: 'Edited text', insert_text: 'Added text', insert_table: 'Inserted a table',
+  insert_image: 'Inserted a diagram', edit_doc_list: 'Added a list',
+  ask_user_question: 'Asked a question', plan_steps: 'Planned steps',
+  execute_office_js: 'Updated formatting', refresh_doc_state: 'Reviewed document'
+};
+let currentSteps = null;
+function stepEl(name) {
+  clearEmpty();
+  if (!currentSteps) {
+    currentSteps = document.createElement('div'); currentSteps.className = 'steps';
+    $('chat').appendChild(currentSteps);
+  }
+  const st = document.createElement('div'); st.className = 'step';
+  st.innerHTML = '<span class="ic">◐</span>';
+  st.appendChild(document.createTextNode(TOOL_LABEL[name] || name));
+  currentSteps.appendChild(st); scrollEnd();
+  return st;
+}
+function stepDone(st) {
+  st.classList.add('done');
+  st.querySelector('.ic').textContent = '✓';
+  currentSteps = null;
+  scrollEnd();
+}
+function note(t) {
+  clearEmpty();
+  const d = document.createElement('div'); d.className = 'sysnote'; d.textContent = t;
+  $('chat').appendChild(d); scrollEnd();
+}
+function think(on) {
+  if (on && !thinkingEl) {
+    thinkingEl = document.createElement('div'); thinkingEl.className = 'sysnote';
+    thinkingEl.innerHTML = '<span class="thinking"><i></i><i></i><i></i></span>';
+    $('chat').appendChild(thinkingEl); scrollEnd();
+  } else if (!on && thinkingEl) { thinkingEl.remove(); thinkingEl = null; }
+}
+function clearEmpty() {
+  const e = $('chat').querySelector('.empty'); if (e) e.remove();
+}
+function scrollEnd() { $('chat').scrollTop = $('chat').scrollHeight; }
+function setBusy(b) {
+  $('send').disabled = b;
+  $('prompt').classList.toggle('busy', b);
+}
 </script>
 </body>
 </html>
