@@ -23,6 +23,14 @@
     select { font-size: 11px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 5px; background: var(--bg); color: var(--muted); max-width: 130px; outline: none; }
     #signout { font-size: 10.5px; color: var(--muted); padding: 4px 8px; border-radius: 8px; transition: background .15s; }
     #signout:hover { background: var(--chip); color: var(--fg); }
+    .iconbtn { width: 28px; height: 28px; border-radius: 8px; color: var(--muted); font-size: 14px; display: flex; align-items: center; justify-content: center; transition: background .15s; }
+    .iconbtn:hover { background: var(--chip); color: var(--fg); }
+    .hitem { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 12.5px; color: var(--fg); }
+    .hitem:hover { background: var(--chip); }
+    .hitem .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hitem .d { font-size: 10px; color: var(--muted); }
+    .hitem .x { color: var(--muted); font-size: 11px; padding: 2px 4px; border-radius: 4px; }
+    .hitem .x:hover { color: #c02626; background: var(--line); }
 
     #chat { flex: 1; overflow-y: auto; padding: 4px 16px 8px; line-height: 1.55; font-size: 13.5px; scroll-behavior: smooth; }
     .empty { display: flex; flex-direction: column; align-items: center; padding-top: 34px; gap: 14px; }
@@ -91,8 +99,11 @@
     <span class="wordmark">Grok</span>
     <span class="spacer"></span>
     <select id="modelSel"></select>
+    <button class="iconbtn" id="newChat" title="New chat">＋</button>
+    <button class="iconbtn" id="histBtn" title="History">🕘</button>
     <button id="signout" title="Sign out">Sign out</button>
   </header>
+  <div id="histPanel" style="display:none; position:absolute; top:44px; right:10px; z-index:20; background:var(--bg); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.12); width:250px; max-height:60vh; overflow-y:auto; padding:6px;"></div>
 
   <div id="chat"></div>
 
@@ -553,6 +564,74 @@ function clearEmpty() {
   const e = $('chat').querySelector('.empty'); if (e) e.remove();
 }
 function scrollEnd() { $('chat').scrollTop = $('chat').scrollHeight; }
+
+// ---------------- conversation history (like the official pane) ----------------
+let chatId = null;
+function loadChats() { try { return JSON.parse(localStorage.getItem('grokChats') || '[]'); } catch (e) { return []; } }
+function saveChats(list) { try { localStorage.setItem('grokChats', JSON.stringify(list.slice(0, 30))); } catch (e) {} }
+function persistChat() {
+  if (!history.filter(m => m.role === 'user' || m.role === 'assistant').length) return;
+  const title = (history.find(m => m.role === 'user' && typeof m.content === 'string') || {}).content || 'New chat';
+  const chats = loadChats();
+  const existing = chats.findIndex(c => c.id === chatId);
+  const entry = { id: chatId || (chatId = Date.now() + ''), title: title.slice(0, 60), ts: Date.now(), history: JSON.parse(JSON.stringify(history.filter(m => m.role !== 'system'))) };
+  if (existing >= 0) chats[existing] = entry; else chats.unshift(entry);
+  saveChats(chats);
+}
+function renderHistory() {
+  const panel = $('histPanel');
+  const chats = loadChats();
+  panel.innerHTML = chats.length
+    ? chats.map(c =>
+        `<div class="hitem" data-id="${c.id}">
+           <span class="t">${(c.title || 'New chat').replace(/</g, '&lt;')}</span>
+           <span class="d">${new Date(c.ts).toLocaleDateString()}</span>
+           <button class="x" data-del="${c.id}" title="Delete">✕</button>
+         </div>`).join('')
+    : '<div class="hitem"><span class="t" style="color:var(--muted)">No conversations yet</span></div>';
+  panel.style.display = 'block';
+  panel.querySelectorAll('.hitem[data-id]').forEach(el => {
+    el.onclick = ev => {
+      if (ev.target.dataset.del) return;
+      const c = loadChats().find(x => x.id === el.dataset.id);
+      if (!c) return;
+      history = JSON.parse(JSON.stringify(c.history));
+      chatId = c.id;
+      $('histPanel').style.display = 'none';
+      replayChat();
+    };
+  });
+  panel.querySelectorAll('.x').forEach(b => {
+    b.onclick = ev => {
+      ev.stopPropagation();
+      saveChats(loadChats().filter(x => x.id !== b.dataset.del));
+      renderHistory();
+    };
+  });
+}
+function replayChat() {
+  $('chat').innerHTML = '';
+  for (const m of history) {
+    if (m.role === 'user') {
+      if (typeof m.content === 'string') userTurn(m.content);
+      else if (Array.isArray(m.content) && m.content[0] && /extracted/i.test(m.content[0].text || '')) note('🖼 [document images attached]');
+    } else if (m.role === 'assistant' && m.content) assistantTurn(m.content);
+  }
+  if (!history.filter(m => m.role === 'user' || m.role === 'assistant').length) renderEmpty();
+}
+function newChat() {
+  persistChat();
+  history = []; chatId = null;
+  $('chat').innerHTML = '';
+  renderEmpty();
+  $('prompt').focus();
+}
+$('newChat').onclick = newChat;
+$('histBtn').onclick = e => { e.stopPropagation(); $('histPanel').style.display === 'block' ? $('histPanel').style.display = 'none' : renderHistory(); };
+document.addEventListener('click', e => {
+  if ($('histPanel').style.display === 'block' && !$('histPanel').contains(e.target) && e.target !== $('histBtn')) $('histPanel').style.display = 'none';
+});
+setInterval(persistChat, 8000);
 function setBusy(b) {
   $('send').disabled = b;
   $('prompt').classList.toggle('busy', b);
