@@ -243,7 +243,19 @@ async function agentLoop() {
       try { result = await runTool(c.function.name, args); }
       catch (e) { result = { success: false, error: String(e.message || e) }; }
       stepDone(step);
-      history.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(result) });
+      if (result && result._vision) {
+        // feed extracted images to the model as vision input
+        history.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify({ success: true, imagesFound: result.imagesFound, note: 'Images attached in the following message.' }) });
+        history.push({
+          role: 'user',
+          content: [
+            { type: 'text', text: 'These are the images extracted from the document (in order):' },
+            ...result._vision.map(im => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + im.base64 } }))
+          ]
+        });
+      } else {
+        history.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(result) });
+      }
     }
   }
   busy = false; setBusy(false);
@@ -261,6 +273,7 @@ const TOOLS = [
   { type: 'function', function: { name: 'ask_user_question', description: 'Present options to gather user preferences before starting work (tone, scope, approach). One question per call.', parameters: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['question', 'options'] } } },
   { type: 'function', function: { name: 'plan_steps', description: 'Show the user a short progress plan for multi-step work. Call once with the ordered step list.', parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' } } }, required: ['steps'] } } },
   { type: 'function', function: { name: 'execute_office_js', description: 'Run Office.js JavaScript inside Word.run() for formatting/structural edits other tools cannot do. `context` is in scope — use context.document. Await context.sync() before reading loaded values.', parameters: { type: 'object', properties: { code: { type: 'string' }, explanation: { type: 'string' } }, required: ['code'] } } },
+  { type: 'function', function: { name: 'read_pictures', description: 'Extract the actual images embedded in the document (screenshots, diagrams, charts pasted as pictures) and send them to you as vision input. Returns base64 images the user can then be asked about. Use whenever the user asks about a picture, diagram, chart, or screenshot in the document.', parameters: { type: 'object', properties: { maxImages: { type: 'number', description: 'max images to extract, default 3' } }, required: [] } } },
   { type: 'function', function: { name: 'refresh_doc_state', description: 'Re-read the document outline/state after edits, so later operations anchor correctly.', parameters: { type: 'object', properties: {} } } }
 ];
 
@@ -399,6 +412,31 @@ async function runTool(name, a) {
     return { success: true, result: result === undefined ? null : result };
   });
 
+  if (name === 'read_pictures') return await Word.run(async c => {
+    const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
+    const withPics = [];
+    for (const p of ps.items) p.inlinePictures.load('items');
+    await c.sync();
+    ps.items.forEach((p, i) => {
+      if (p.inlinePictures.items.length) withPics.push({ p, i });
+    });
+    if (!withPics.length) return { success: false, error: 'No inline pictures found in the document. (Floating shapes/anchored images are not accessible to Office.js — if the image is floating, ask the user.)' };
+    const max = Math.min(a.maxImages || 3, withPics.length, 3);
+    const imgs = [];
+    for (const w of withPics.slice(0, max)) {
+      for (const pic of w.p.inlinePictures.items) {
+        try {
+          const res = pic.getBase64ImageSlice(0);
+          await c.sync();
+          imgs.push({ paragraphIndex: w.i, base64: res.value || '' });
+        } catch (e) {}
+      }
+      if (imgs.length >= max) break;
+    }
+    if (!imgs.length) return { success: false, error: 'Could not extract image bytes (getBase64ImageSlice unsupported in this host).' };
+    return { success: true, _vision: imgs, imagesFound: imgs.length };
+  });
+
   if (name === 'refresh_doc_state') return { success: true, state: await docState() };
   return { success: false, error: 'unknown tool ' + name };
 }
@@ -411,9 +449,17 @@ async function docState() {
       ps.items.forEach(p => { p.load('text'); p.load('style'); });
       await c.sync();
       const lines = [];
+      ps.items.slice(0, 200).forEach((p, i) => p.inlinePictures.load('items'));
+      await c.sync();
       ps.items.slice(0, 200).forEach((p, i) => {
-        const t = (p.text || '').trim(); if (!t) return;
-        lines.push(`[${i}] (${p.style}) ${t.slice(0, 150)}`);
+        const t = (p.text || '').trim();
+        const pics = p.inlinePictures.items;
+        if (pics.length) {
+          lines.push(`[${i}] (picture) inline image: ${pics.map(pc => {
+            pc.load('altTextDescription,width,height');
+          }).join('; ') || 'image'} — width ${Math.round(pics[0].width || 0)}pt`);
+        }
+        if (t) lines.push(`[${i}] (${p.style}) ${t.slice(0, 150)}`);
       });
       return `platform: ${Office.context.platform === Office.PlatformType.OfficeOnline ? 'Word Web' : 'Word Desktop'}\nparagraphs:\n${lines.join('\n')}`;
     });
