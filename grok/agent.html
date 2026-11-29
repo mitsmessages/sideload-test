@@ -33,6 +33,7 @@
   <header>
     <b>Grok <span style="opacity:.5">Office</span></b>
     <select id="modelSel"></select>
+    <button id="signout" style="font-size:11px; padding:2px 8px" title="Sign out">⏏ Sign out</button>
   </header>
   <div id="chat"><div class="sys">Agent mode — same tool loop as the official Grok for Word add-in.</div></div>
   <div id="inputbar">
@@ -97,6 +98,7 @@ function reauth(msg) {
   token = ''; localStorage.removeItem('grokToken');
   $('login').style.display = 'flex'; $('loginErr').textContent = msg;
 }
+$('signout').onclick = () => reauth('Signed out. Run the PowerShell script again to get a new token.');
 
 // ---------------- agent loop ----------------
 $('send').onclick = send;
