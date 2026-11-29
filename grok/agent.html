@@ -211,6 +211,24 @@ async function send() {
     if (ctx) history.push({ role: 'system', content: `<system_provided_doc_state>\n${ctx}\n</system_provided_doc_state>` });
   }
   history.push({ role: 'user', content: p });
+  // auto-attach document pictures when the user is clearly asking about visuals
+  if (/picture|diagram|screenshot|image|drawing|chart|figure|snapshot/i.test(p)) {
+    try {
+      const pics = await runTool('read_pictures', { maxImages: 4 });
+      if (pics && pics._vision) {
+        stepDone(stepEl('read_pictures'));
+        history.push({
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Images extracted from the document, in document order:' },
+            ...pics._vision.map(im => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + im.base64 } }))
+          ]
+        });
+      } else if (pics && pics.error) {
+        note('⚠ Picture extraction: ' + pics.error);
+      }
+    } catch (e) {}
+  }
   await agentLoop();
 }
 async function agentLoop() {
@@ -425,11 +443,19 @@ async function runTool(name, a) {
     const imgs = [];
     for (const w of withPics.slice(0, max)) {
       for (const pic of w.p.inlinePictures.items) {
-        try {
-          const res = pic.getBase64ImageSlice(0);
-          await c.sync();
-          imgs.push({ paragraphIndex: w.i, base64: res.value || '' });
-        } catch (e) {}
+        let b64 = '';
+        for (const attempt of [
+          () => pic.getBase64ImageSlice(0),
+          () => pic.getBase64ImageSlice(0, 5000000),
+          () => pic.getBase64ImageSlice(0, 1000000)
+        ]) {
+          try {
+            const res = attempt();
+            await c.sync();
+            if (res && res.value && res.value.length > 100) { b64 = res.value; break; }
+          } catch (e) { try { await c.sync(); } catch (e2) {} }
+        }
+        if (b64) imgs.push({ paragraphIndex: w.i, base64: b64 });
       }
       if (imgs.length >= max) break;
     }
