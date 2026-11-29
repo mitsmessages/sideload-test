@@ -6,27 +6,72 @@
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
   <script src="./prompt.js"></script>
   <style>
-    :root { color-scheme: light dark; }
+    :root {
+      --bg: #ffffff; --fg: #17181c; --muted: #6b7280; --line: #e8e8ec;
+      --bubble-user: #f1f2f4; --accent: #17181c; --chip: #f6f6f8;
+    }
     * { box-sizing: border-box; }
-    body { font-family: 'Segoe UI', sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
-    header { padding: 8px 12px; border-bottom: 1px solid #8884; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    header b { font-size: 13px; }
-    select { font-size: 11px; max-width: 150px; }
-    #chat { flex: 1; overflow-y: auto; padding: 8px 10px; font-size: 12.5px; }
-    .msg { margin: 6px 0; padding: 7px 9px; border-radius: 9px; white-space: pre-wrap; word-wrap: break-word; }
-    .user { background: #dcecfa; margin-left: 22px; }
-    .assistant { background: #f1f1f1; margin-right: 22px; }
-    .tool { font-size: 10.5px; color: #667; margin: 3px 0 3px 8px; font-family: Consolas, monospace; }
-    .sys { font-size: 11px; color: #777; text-align: center; }
-    #inputbar { display: flex; padding: 6px 10px 10px; gap: 6px; }
-    #inputbar textarea { flex: 1; resize: none; height: 42px; font-size: 12.5px; padding: 6px; }
-    #inputbar button { width: 64px; cursor: pointer; font-weight: bold; }
-    #login { position: absolute; inset: 0; background: inherit; display: none; flex-direction: column; justify-content: center; padding: 20px; gap: 8px; z-index: 5; }
-    #login textarea { height: 64px; font-size: 11px; }
-    #login code { font-size: 10px; background: #eee2; padding: 6px; display: block; overflow-x: auto; user-select: all; white-space: pre-wrap; }
-    #login .err { color: #b00; font-size: 12px; }
+    html, body { background: var(--bg); color: var(--fg); }
+    body { font-family: 'Segoe UI', -apple-system, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; font-size: 14px; }
     button { cursor: pointer; }
-    .busy { opacity: .5; pointer-events: none; }
+
+    header {
+      padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      border-bottom: 1px solid var(--line); background: var(--bg); flex: none;
+    }
+    header b { font-size: 14px; letter-spacing: -0.2px; }
+    select { font-size: 11.5px; max-width: 140px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; background: var(--bg); color: var(--fg); }
+    #signout { font-size: 11px; padding: 4px 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); transition: all .15s; }
+    #signout:hover { color: var(--fg); border-color: #c9c9cf; }
+
+    #chat { flex: 1; overflow-y: auto; padding: 14px 14px 6px; font-size: 13.5px; line-height: 1.5; scroll-behavior: smooth; }
+    .msg { margin: 10px 0; white-space: pre-wrap; word-wrap: break-word; animation: fadein .25s ease; }
+    @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .user {
+      background: var(--bubble-user); margin-left: 36px; padding: 9px 12px;
+      border-radius: 16px 16px 4px 16px; display: inline-block; max-width: 92%;
+    }
+    .assistant { padding: 2px 2px; margin: 14px 0; }
+    .tool {
+      font-size: 11px; color: var(--muted); margin: 6px 0 6px 4px; font-family: Consolas, 'Segoe UI', monospace;
+      background: var(--chip); border-radius: 10px; padding: 3px 9px; display: table; animation: fadein .2s ease;
+    }
+    .sys { font-size: 11.5px; color: var(--muted); text-align: center; margin: 10px 0; }
+    .assistant:empty, .msg:empty { display: none; }
+
+    #inputbar { flex: none; padding: 8px 12px 12px; }
+    .inputwrap {
+      display: flex; align-items: flex-end; gap: 6px;
+      border: 1px solid var(--line); border-radius: 22px; padding: 8px 8px 8px 14px;
+      transition: border-color .15s, box-shadow .15s; background: var(--bg);
+    }
+    .inputwrap:focus-within { border-color: #b9b9c2; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+    #prompt { flex: 1; resize: none; border: 0; outline: 0; font-size: 13.5px; font-family: inherit; max-height: 96px; min-height: 20px; background: transparent; color: var(--fg); line-height: 1.4; }
+    #send {
+      width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--accent); color: #fff;
+      font-size: 14px; display: flex; align-items: center; justify-content: center; flex: none;
+      transition: opacity .15s, transform .1s;
+    }
+    #send:active { transform: scale(.92); }
+    #send:disabled { opacity: .35; }
+    .busy { opacity: .55; pointer-events: none; }
+
+    #login {
+      position: absolute; inset: 0; background: var(--bg); display: none; flex-direction: column;
+      justify-content: center; padding: 24px; gap: 10px; z-index: 5; font-size: 13px;
+    }
+    #login h3 { margin: 0 0 2px; font-size: 16px; }
+    #login p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+    #login textarea { height: 60px; font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-family: Consolas, monospace; resize: none; outline: 0; }
+    #login textarea:focus { border-color: #b9b9c2; }
+    #login code {
+      font-size: 10px; background: var(--chip); padding: 10px; display: block; overflow-x: auto;
+      user-select: all; white-space: pre-wrap; border-radius: 10px; border: 1px solid var(--line); line-height: 1.45;
+    }
+    #login button { border: 1px solid var(--line); border-radius: 18px; padding: 7px 16px; background: var(--bg); align-self: flex-start; transition: all .15s; }
+    #login button:hover { background: var(--chip); }
+    #saveToken { background: var(--accent) !important; color: #fff !important; border: 0 !important; }
+    #login .err { color: #c02626; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -37,8 +82,10 @@
   </header>
   <div id="chat"><div class="sys">Agent mode — same tool loop as the official Grok for Word add-in.</div></div>
   <div id="inputbar">
-    <textarea id="prompt" placeholder="Build anything…"></textarea>
-    <button id="send">Send</button>
+    <div class="inputwrap">
+      <textarea id="prompt" rows="1" placeholder="Build anything…"></textarea>
+      <button id="send" title="Send">↑</button>
+    </div>
   </div>
 
   <div id="login">
@@ -107,6 +154,11 @@ $('send').onclick = send;
 $('prompt').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
 });
+$('prompt').addEventListener('input', function () {
+  this.style.height = 'auto';
+  this.style.height = Math.min(this.scrollHeight, 96) + 'px';
+});
+window.addEventListener('resize', () => $('chat').scrollTop = $('chat').scrollHeight);
 async function send() {
   const p = $('prompt').value.trim(); if (!p || !token) return;
   $('prompt').value = '';
