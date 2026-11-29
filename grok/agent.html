@@ -84,9 +84,10 @@ async function boot() {
     const r = await fetch(API + '/language-models', { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 401) return reauth('Token rejected (401).');
     const j = await r.json();
-    const ids = (j.models || []).map(m => m.id);
-    const prefs = ids.filter(x => /^grok-4/.test(x) && !/non-reasoning/.test(x));
-    const list = [...new Set([...(prefs.length ? prefs : ids)])].slice(0, 12);
+    const ids = (j.models || []).flatMap(m => [m.id, ...(m.aliases || [])]).filter(Boolean);
+    // prefer short alias names (what the official clients call) over dated snapshot ids
+    const prefs = ids.filter(x => /^grok-4(\.\d+)?$/.test(x));
+    const list = [...new Set([...(prefs.length ? prefs : ids)])].sort((a, b) => a.length - b.length).slice(0, 12);
     const sel = $('modelSel');
     sel.innerHTML = list.map(x => `<option${x === model ? ' selected' : ''}>${x}</option>`).join('');
     if (!model || !list.includes(model)) { model = list[0]; localStorage.setItem('grokModel', model); }
@@ -155,6 +156,9 @@ const TOOLS = [
   { type: 'function', function: { name: 'insert_table', description: 'Insert a table populated in one call. data is a 2D array; first row becomes the bold header. Inserted at end of body (or after a paragraph index).', parameters: { type: 'object', properties: { data: { type: 'array', items: { type: 'array', items: { type: 'string' } } }, paragraphIndex: { type: 'number' } }, required: ['data'] } } },
   { type: 'function', function: { name: 'insert_image', description: 'Render mermaid diagram code to a PNG and insert it as an inline picture in the document.', parameters: { type: 'object', properties: { mermaid: { type: 'string' }, width: { type: 'number' } }, required: ['mermaid'] } } },
   { type: 'function', function: { name: 'execute_office_js', description: 'Run Office.js JavaScript inside Word.run() for formatting/structural edits other tools cannot do. `context` is in scope — use context.document. Await context.sync() before reading loaded values.', parameters: { type: 'object', properties: { code: { type: 'string' }, explanation: { type: 'string' } }, required: ['code'] } } },
+  { type: 'function', function: { name: 'edit_doc_list', description: 'Create or extend bullet and numbered lists, including multi-level outlines (1. / (a) / (i)). Produces real Word list items. Use for every bullet or numbered list instead of hand-rolled paragraph inserts.', parameters: { type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, level: { type: 'number', description: 'outline depth starting at 1' } }, required: ['text'] } }, listType: { type: 'string', description: 'bullet or number', default: 'bullet' }, afterParagraphIndex: { type: 'number', description: 'optional: insert after this paragraph index; default end of body' } }, required: ['items'] } } },
+  { type: 'function', function: { name: 'ask_user_question', description: 'Present tappable options to gather user preferences before starting work (tone, scope, approach). One question per call; short label + description options.', parameters: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['question', 'options'] } } },
+  { type: 'function', function: { name: 'plan_steps', description: 'Show the user a short progress plan for multi-step work (building a document, rewriting several sections). Call once with the ordered step list; steps are shown as a checklist in the pane.', parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' } } }, required: ['steps'] } } },
   { type: 'function', function: { name: 'refresh_doc_state', description: 'Re-read the document outline/state after edits, so later operations anchor correctly.', parameters: { type: 'object', properties: {} } } }
 ];
 
@@ -249,6 +253,41 @@ async function runTool(name, a) {
     await c.sync();
     return { success: true, result: result === undefined ? null : result };
   });
+
+  if (name === 'edit_doc_list') return await Word.run(async c => {
+    const body = c.document.body;
+    let anchor = null;
+    if (a.afterParagraphIndex !== undefined) {
+      const ps = body.paragraphs; ps.load('items'); await c.sync();
+      anchor = ps.items[Math.min(a.afterParagraphIndex, ps.items.length - 1)];
+    }
+    const inserted = [];
+    for (const it of (a.items || [])) {
+      let para;
+      if (anchor) { para = anchor.insertParagraph('', 'After'); anchor = para; }
+      else { para = body.insertParagraph('', 'End'); }
+      para.insertText(it.text || '', 'End');
+      try {
+        if ((a.listType || 'bullet') === 'number') para.styleBuiltIn = 'ListNumber';
+        else para.styleBuiltIn = 'ListBullet';
+      } catch (e) {}
+      if (it.level > 1) { try { para.indentStart = (it.level - 1) * 720; } catch (e) {} }
+      inserted.push(it.text || '');
+    }
+    await c.sync();
+    return { success: true, count: inserted.length };
+  });
+
+  if (name === 'ask_user_question') {
+    const opts = (a.options || []).map((o, i) => `  ${String.fromCharCode(65 + i)}. ${o}`).join('\n');
+    sys('❓ ' + a.question + '\n' + opts);
+    return { success: true, note: 'Options displayed in chat. The user will answer in their next message; end this turn and wait.' };
+  }
+
+  if (name === 'plan_steps') {
+    sys('📋 Plan:\n' + (a.steps || []).map((s, i) => `  ${i + 1}. ${s}`).join('\n'));
+    return { success: true };
+  }
 
   if (name === 'refresh_doc_state') return { success: true, state: await docState() };
   return { success: false, error: 'unknown tool ' + name };
