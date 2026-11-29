@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Grok Office</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', sans-serif; margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; }
+    header { padding: 10px 12px; border-bottom: 1px solid #ccc; display: flex; justify-content: space-between; align-items: center; }
+    header b { font-size: 14px; }
+    header .model { font-size: 11px; opacity: .7; }
+    #chat { flex: 1; overflow-y: auto; padding: 10px 12px; }
+    .msg { margin: 8px 0; padding: 8px 10px; border-radius: 10px; font-size: 13px; white-space: pre-wrap; word-wrap: break-word; }
+    .user { background: #e3f0fb; margin-left: 28px; }
+    .assistant { background: #f0f0f0; margin-right: 28px; }
+    .sys { font-size: 11px; color: #777; text-align: center; }
+    .msg .acts { margin-top: 6px; }
+    .msg button { font-size: 11px; padding: 2px 8px; margin-right: 4px; cursor: pointer; }
+    #quick { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 12px 0; }
+    #quick button { font-size: 11px; padding: 3px 8px; cursor: pointer; }
+    #inputbar { display: flex; padding: 8px 12px 12px; gap: 6px; }
+    #inputbar textarea { flex: 1; resize: none; height: 44px; font-size: 13px; padding: 6px; }
+    #inputbar button { width: 70px; cursor: pointer; font-weight: bold; }
+    #login { position: absolute; inset: 0; background: inherit; display: flex; flex-direction: column; justify-content: center; padding: 24px; gap: 10px; }
+    #login textarea { height: 70px; font-size: 11px; }
+    #login code { font-size: 11px; background: #eee; padding: 6px; display: block; overflow-x: auto; user-select: all; }
+    #login .err { color: #b00; font-size: 12px; }
+    .busy { opacity: .5; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <header><b>Grok <span style="opacity:.5">Office</span></b><span class="model" id="modelLabel"></span></header>
+  <div id="chat"><div class="sys">Type below, or use a quick action on your selection.</div></div>
+  <div id="quick">
+    <button data-p="Review the selected text. Give concise feedback as bullet points: issues, fixes, suggestions.">🔍 Review</button>
+    <button data-p="Rewrite the selected text for clarity and conciseness. Return ONLY the rewritten text.">✍️ Rewrite</button>
+    <button data-p="Improve the tone of the selected text to be professional and polished. Return ONLY the new text.">🎯 Tone</button>
+    <button data-p="Summarize the selected text in 3-5 bullet points.">📝 Summarize</button>
+    <button data-p="Expand the selected text with more detail and examples. Return ONLY the expanded text.">➕ Expand</button>
+  </div>
+  <div id="inputbar">
+    <textarea id="prompt" placeholder="Ask Grok… (response can be inserted into the document)"></textarea>
+    <button id="send">Send</button>
+  </div>
+
+  <div id="login">
+    <h3>Sign in to Grok</h3>
+    <p style="font-size:12px">Run this once in PowerShell (no installs). It opens a device-code login for your Grok account and prints a token:</p>
+    <code id="psScript">…</code>
+    <button id="copyPs">Copy script</button>
+    <p style="font-size:12px">Paste the <b>access token</b> here:</p>
+    <textarea id="tokenBox" placeholder="access token (xai-…)"></textarea>
+    <button id="saveToken">Save &amp; continue</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+  <script>
+    const CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
+    const API = 'https://cli-chat-proxy.grok.com/v1';
+    const AUTH_HEADERS = { 'x-xai-token-auth': 'xai-grok-cli' };
+
+    // ---------- login screen ----------
+    const psScript = [
+      "$cid='" + CLIENT_ID + "';",
+      "$d=Invoke-RestMethod -Method Post -Uri 'https://auth.x.ai/oauth2/device/code' -ContentType 'application/x-www-form-urlencoded' -Body \"client_id=$cid&scope=openid profile email offline_access grok-cli:access api:access&referrer=grok-office-addin\";",
+      "Write-Host \"Go to: $($d.verification_uri)  and enter code: $($d.user_code)\";",
+      "Start-Process $d.verification_uri_complete;",
+      "while($true){ Start-Sleep 5;",
+      "  try{ $t=Invoke-RestMethod -Method Post -Uri 'https://auth.x.ai/oauth2/token' -ContentType 'application/x-www-form-urlencoded' -Body \"grant_type=urn:ietf:params:oauth:grant-type:device_code&client_id=$cid&device_code=$($d.device_code)\"; break }",
+      "  catch{ if($_.ErrorDetails.Message -notmatch 'authorization_pending|slow_down'){ Write-Host $_.ErrorDetails.Message; break } } };",
+      "$t | ConvertTo-Json | Out-File \"$env:USERPROFILE\\Documents\\grok-tokens.json\" -Encoding utf8;",
+      "Write-Host ('ACCESS TOKEN: ' + $t.access_token)"
+    ].join(' ');
+    document.getElementById('psScript').textContent = psScript;
+    document.getElementById('copyPs').onclick = () => navigator.clipboard.writeText(psScript);
+
+    const $ = id => document.getElementById(id);
+    let token = localStorage.getItem('grokToken') || '';
+    let models = [];
+    let model = localStorage.getItem('grokModel') || '';
+    const history = [];  // {role, content}
+
+    // ---------- boot ----------
+    Office.onReady(() => {
+      if (token) { verifyToken(); } else { $('login').style.display = 'flex'; }
+      document.querySelectorAll('#quick button').forEach(b => b.onclick = () => doQuick(b.dataset.p));
+      $('send').onclick = send;
+      $('saveToken').onclick = saveToken;
+    });
+
+    function saveToken() {
+      token = $('tokenBox').value.trim();
+      if (!token) return;
+      localStorage.setItem('grokToken', token);
+      verifyToken();
+    }
+
+    async function verifyToken() {
+      $('login').style.display = 'none';
+      setBusy(true); addSys('Verifying token…');
+      try {
+        const r = await fetch(API + '/models-v2', { headers: { Authorization: 'Bearer ' + token, ...AUTH_HEADERS } });
+        if (r.status === 401) { logout(); return; }
+        const j = await r.json();
+        models = (j.data || j.models || j || []).map(m => m.model || m.modelId || m.id).filter(Boolean);
+        if (!model || !models.includes(model)) model = models.find(m => /grok-4/.test(m)) || models[0] || 'grok-4.5';
+        localStorage.setItem('grokModel', model);
+        $('modelLabel').textContent = model + ' · ' + models.length + ' models';
+        addSys('Signed in ✓ — model: ' + model);
+      } catch (e) {
+        logout('Cannot reach Grok API (CORS/entitlement?): ' + e.message);
+      }
+      setBusy(false);
+    }
+    function logout(msg) {
+      localStorage.removeItem('grokToken'); token = ''; models = []; model = '';
+      $('login').style.display = 'flex';
+      if (msg) $('loginErr').textContent = msg;
+    }
+
+    // ---------- chat ----------
+    async function chat(messages) {
+      const r = await fetch(API + '/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...AUTH_HEADERS },
+        body: JSON.stringify({ model, messages, max_tokens: 4096 })
+      });
+      if (r.status === 401) throw new Error('token expired — sign in again');
+      if (!r.ok) throw new Error('API ' + r.status + ': ' + (await r.text()).slice(0, 200));
+      const j = await r.json();
+      return j.choices[0].message.content;
+    }
+
+    async function send() {
+      const p = $('prompt').value.trim(); if (!p) return;
+      $('prompt').value = '';
+      addMsg('user', p);
+      await run(p, null);
+    }
+
+    async function doQuick(prefix) {
+      const sel = await getSelection();
+      addMsg('user', prefix + (sel ? ' [' + sel.length + ' chars selected]' : ' [no selection]'));
+      await run(prefix, sel);
+    }
+
+    async function run(prompt, selection) {
+      setBusy(true);
+      const msgs = [{ role: 'system', content:
+        'You are Grok inside a Microsoft Office add-in. Be concise and useful. ' +
+        'When the user provides document text, work on exactly that text. ' +
+        'When asked to rewrite/expand/tone/polish, return ONLY the new text with no preamble. ' +
+        'Otherwise answer normally.' }].concat(history).concat(
+        selection ? [{ role: 'user', content: prompt + '\n\nDOCUMENT TEXT:\n' + selection }]
+                  : [{ role: 'user', content: prompt }]);
+      try {
+        const out = await chat(msgs);
+        history.push({ role: 'user', content: prompt }, { role: 'assistant', content: out });
+        addAssistant(out);
+      } catch (e) {
+        if (String(e.message).includes('token expired')) logout(e.message);
+        else addMsg('sys', '⚠ ' + e.message);
+      }
+      setBusy(false);
+    }
+
+    // ---------- Word actions ----------
+    function getSelection() {
+      return new Promise(res => {
+        Office.context.document.getSelectedDataAsync(Office.CoercionType.Text,
+          r => res(r.status === 'succeeded' && r.value ? r.value : null));
+      });
+    }
+
+    function addAssistant(text) {
+      const el = document.createElement('div');
+      el.className = 'msg assistant'; el.textContent = text;
+      const acts = document.createElement('div'); acts.className = 'acts';
+      const host = Office.context.host;
+      const mk = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => fn().catch(e => alert(e.message)); acts.appendChild(b); };
+      if (host === Office.HostType.Word) {
+        mk('Insert at cursor', () => Office.context.document.setSelectedDataAsync(text, { coercionType: Office.CoercionType.Text }));
+        mk('Replace selection', async () => {
+          const sel = await getSelection();
+          if (!sel) throw new Error('No selection to replace');
+          return new Promise((ok, bad) => Office.context.document.setSelectedDataAsync(text, { coercionType: Office.CoercionType.Text }, r => r.status === 'succeeded' ? ok() : bad(new Error(r.error.message))));
+        });
+      } else if (host === Office.HostType.Excel) {
+        mk('Write to A1', () => Excel.run(c => { c.workbook.worksheets.getActiveWorksheet().getRange('A1').values = [[text]]; return c.sync(); }));
+        mk('Write to new sheet', () => Excel.run(c => { const s = c.workbook.worksheets.add('Grok'); s.getRange('A1').values = [[text]]; return c.sync(); }));
+      }
+      const cp = document.createElement('button'); cp.textContent = 'Copy'; cp.onclick = () => { navigator.clipboard.writeText(text); cp.textContent = '✓'; };
+      acts.appendChild(cp);
+      el.appendChild(acts);
+      $('chat').appendChild(el);
+      $('chat').scrollTop = 1e9;
+    }
+
+    function addMsg(role, text) {
+      const el = document.createElement('div');
+      el.className = 'msg ' + (role === 'user' ? 'user' : 'sys');
+      el.textContent = text;
+      $('chat').appendChild(el);
+      $('chat').scrollTop = 1e9;
+    }
+    function addSys(t) { addMsg('sys', t); }
+    function setBusy(b) {
+      ['send', 'prompt'].forEach(i => $(i).classList.toggle('busy', b));
+      document.querySelectorAll('#quick button').forEach(x => x.disabled = b);
+    }
+  </script>
+</body>
+</html>
