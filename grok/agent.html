@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Grok Office</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script src="./prompt.js"></script>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+    header { padding: 8px 12px; border-bottom: 1px solid #8884; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    header b { font-size: 13px; }
+    select { font-size: 11px; max-width: 150px; }
+    #chat { flex: 1; overflow-y: auto; padding: 8px 10px; font-size: 12.5px; }
+    .msg { margin: 6px 0; padding: 7px 9px; border-radius: 9px; white-space: pre-wrap; word-wrap: break-word; }
+    .user { background: #dcecfa; margin-left: 22px; }
+    .assistant { background: #f1f1f1; margin-right: 22px; }
+    .tool { font-size: 10.5px; color: #667; margin: 3px 0 3px 8px; font-family: Consolas, monospace; }
+    .sys { font-size: 11px; color: #777; text-align: center; }
+    #inputbar { display: flex; padding: 6px 10px 10px; gap: 6px; }
+    #inputbar textarea { flex: 1; resize: none; height: 42px; font-size: 12.5px; padding: 6px; }
+    #inputbar button { width: 64px; cursor: pointer; font-weight: bold; }
+    #login { position: absolute; inset: 0; background: inherit; display: none; flex-direction: column; justify-content: center; padding: 20px; gap: 8px; z-index: 5; }
+    #login textarea { height: 64px; font-size: 11px; }
+    #login code { font-size: 10px; background: #eee2; padding: 6px; display: block; overflow-x: auto; user-select: all; white-space: pre-wrap; }
+    #login .err { color: #b00; font-size: 12px; }
+    button { cursor: pointer; }
+    .busy { opacity: .5; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <b>Grok <span style="opacity:.5">Office</span></b>
+    <select id="modelSel"></select>
+  </header>
+  <div id="chat"><div class="sys">Agent mode — same tool loop as the official Grok for Word add-in.</div></div>
+  <div id="inputbar">
+    <textarea id="prompt" placeholder="Build anything…"></textarea>
+    <button id="send">Send</button>
+  </div>
+
+  <div id="login">
+    <h3>Sign in to Grok</h3>
+    <p style="font-size:12px">Run this once in PowerShell, approve the device login, and paste the printed access token:</p>
+    <code id="psScript">…</code>
+    <button id="copyPs">Copy script</button>
+    <textarea id="tokenBox" placeholder="access token (eyJ…)"></textarea>
+    <button id="saveToken">Save &amp; continue</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+<script>
+const API = 'https://api.x.ai/v1';
+const CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
+const $ = id => document.getElementById(id);
+const psScript = [
+  "$cid='" + CLIENT_ID + "';",
+  "$d=Invoke-RestMethod -Method Post -Uri 'https://auth.x.ai/oauth2/device/code' -ContentType 'application/x-www-form-urlencoded' -Body \"client_id=$cid&scope=openid profile email offline_access grok-cli:access api:access&referrer=grok-office-addin\";",
+  "Write-Host \"Open: $($d.verification_uri)  code: $($d.user_code)\";",
+  "Start-Process $d.verification_uri_complete;",
+  "while($true){ Start-Sleep 5; try{ $t=Invoke-RestMethod -Method Post -Uri 'https://auth.x.ai/oauth2/token' -ContentType 'application/x-www-form-urlencoded' -Body \"grant_type=urn:ietf:params:oauth:grant-type:device_code&client_id=$cid&device_code=$($d.device_code)\"; break } catch{ if($_.ErrorDetails.Message -notmatch 'authorization_pending|slow_down'){ Write-Host $_.ErrorDetails.Message; break } } };",
+  "Write-Host ('TOKEN: ' + $t.access_token)"
+].join(' ');
+$('psScript').textContent = psScript;
+$('copyPs').onclick = () => navigator.clipboard.writeText(psScript);
+
+let token = localStorage.getItem('grokToken') || '';
+let model = localStorage.getItem('grokModel') || '';
+let history = [];
+
+Office.onReady(() => { token ? boot() : ($('login').style.display = 'flex'); });
+$('saveToken').onclick = () => {
+  token = $('tokenBox').value.trim();
+  if (!token) return;
+  localStorage.setItem('grokToken', token);
+  boot();
+};
+async function boot() {
+  $('login').style.display = 'none';
+  sys('Verifying token…');
+  try {
+    const r = await fetch(API + '/language-models', { headers: { Authorization: 'Bearer ' + token } });
+    if (r.status === 401) return reauth('Token rejected (401).');
+    const j = await r.json();
+    const ids = (j.models || []).map(m => m.id);
+    const prefs = ids.filter(x => /^grok-4/.test(x) && !/non-reasoning/.test(x));
+    const list = [...new Set([...(prefs.length ? prefs : ids)])].slice(0, 12);
+    const sel = $('modelSel');
+    sel.innerHTML = list.map(x => `<option${x === model ? ' selected' : ''}>${x}</option>`).join('');
+    if (!model || !list.includes(model)) { model = list[0]; localStorage.setItem('grokModel', model); }
+    sel.onchange = () => { model = sel.value; localStorage.setItem('grokModel', model); sys('Model: ' + model); };
+    sys('Signed in ✓ — ' + model);
+  } catch (e) { reauth('Network/CORS error: ' + e.message); }
+}
+function reauth(msg) {
+  token = ''; localStorage.removeItem('grokToken');
+  $('login').style.display = 'flex'; $('loginErr').textContent = msg;
+}
+
+// ---------------- agent loop ----------------
+$('send').onclick = send;
+async function send() {
+  const p = $('prompt').value.trim(); if (!p || !token) return;
+  $('prompt').value = '';
+  user(p);
+  if (history.length === 0) {
+    const ctx = await docState();
+    if (ctx) history.push({ role: 'system', content: `<system_provided_doc_state>\n${ctx}\n</system_provided_doc_state>` });
+  }
+  history.push({ role: 'user', content: p });
+  await agentLoop();
+}
+async function agentLoop() {
+  setBusy(true);
+  for (let hop = 0; hop < 25; hop++) {
+    let j;
+    try {
+      const r = await fetch(API + '/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: window.OFFICIAL_WORD_PROMPT }, ...history], tools: TOOLS })
+      });
+      if (r.status === 401) { reauth('Token expired.'); break; }
+      if (r.status === 403) { sys('⚠ Not entitled — SuperGrok/Heavy/Business/Enterprise required.'); break; }
+      if (!r.ok) { sys('⚠ API ' + r.status + ': ' + (await r.text()).slice(0, 160)); break; }
+      j = await r.json();
+    } catch (e) { sys('⚠ ' + e.message); break; }
+    const msg = j.choices[0].message;
+    history.push(msg);
+    if (msg.content) assistant(msg.content);
+    const calls = msg.tool_calls || [];
+    if (!calls.length) break;
+    for (const c of calls) {
+      tool('⚙ ' + c.function.name);
+      let result;
+      try {
+        const args = JSON.parse(c.function.arguments || '{}');
+        result = await runTool(c.function.name, args);
+      } catch (e) { result = { success: false, error: String(e.message || e) }; }
+      history.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(result) });
+    }
+  }
+  setBusy(false);
+}
+
+// ---------------- tools ----------------
+const TOOLS = [
+  { type: 'function', function: { name: 'search_doc_text', description: 'Locate a phrase anywhere in the document; returns paragraphIndex and snippet for each match. Use to find text by content before editing.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
+  { type: 'function', function: { name: 'read_doc_section', description: 'Read a heading and its following paragraphs. Returns each paragraph index, text and style. Use to read exact text before edit_doc_text.', parameters: { type: 'object', properties: { heading: { type: 'string' }, maxParagraphs: { type: 'number' } }, required: ['heading'] } } },
+  { type: 'function', function: { name: 'edit_doc_text', description: 'Surgical text replacement — finds oldText and replaces with newText. oldText must match the document character-for-character (obtain via search_doc_text / read_doc_section). Keeps comments and bookmarks intact.', parameters: { type: 'object', properties: { oldText: { type: 'string' }, newText: { type: 'string' } }, required: ['oldText', 'newText'] } } },
+  { type: 'function', function: { name: 'insert_text', description: 'Insert text at the end of the document body, or after a paragraph index. For appending content or building new documents.', parameters: { type: 'object', properties: { text: { type: 'string' }, afterParagraphIndex: { type: 'number' }, styleBuiltIn: { type: 'string', description: 'Title|Heading1|Heading2|Heading3|Normal|ListBullet|ListNumber|Quote' } }, required: ['text'] } } },
+  { type: 'function', function: { name: 'insert_table', description: 'Insert a table populated in one call. data is a 2D array; first row becomes the bold header. Inserted at end of body (or after a paragraph index).', parameters: { type: 'object', properties: { data: { type: 'array', items: { type: 'array', items: { type: 'string' } } }, paragraphIndex: { type: 'number' } }, required: ['data'] } } },
+  { type: 'function', function: { name: 'insert_image', description: 'Render mermaid diagram code to a PNG and insert it as an inline picture in the document.', parameters: { type: 'object', properties: { mermaid: { type: 'string' }, width: { type: 'number' } }, required: ['mermaid'] } } },
+  { type: 'function', function: { name: 'execute_office_js', description: 'Run Office.js JavaScript inside Word.run() for formatting/structural edits other tools cannot do. `context` is in scope — use context.document. Await context.sync() before reading loaded values.', parameters: { type: 'object', properties: { code: { type: 'string' }, explanation: { type: 'string' } }, required: ['code'] } } },
+  { type: 'function', function: { name: 'refresh_doc_state', description: 'Re-read the document outline/state after edits, so later operations anchor correctly.', parameters: { type: 'object', properties: {} } } }
+];
+
+async function runTool(name, a) {
+  if (name === 'search_doc_text') return await Word.run(async c => {
+    const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
+    ps.items.forEach(p => p.load('text'));
+    await c.sync();
+    const q = (a.query || '').toLowerCase();
+    const out = [];
+    ps.items.forEach((p, i) => {
+      if ((p.text || '').toLowerCase().includes(q))
+        out.push({ paragraphIndex: i, snippet: p.text.slice(0, 120) });
+    });
+    return { success: true, matches: out.slice(0, 25) };
+  });
+
+  if (name === 'read_doc_section') return await Word.run(async c => {
+    const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
+    ps.items.forEach(p => { p.load('text'); p.load('style'); });
+    await c.sync();
+    const q = (a.heading || '').toLowerCase();
+    let start = -1;
+    ps.items.forEach((p, i) => { if (start < 0 && (p.text || '').toLowerCase().includes(q)) start = i; });
+    if (start === -1) return { success: false, error: 'heading not found' };
+    const out = [];
+    for (let k = start; k < Math.min(ps.items.length, start + (a.maxParagraphs || 20) + 1); k++) {
+      const p = ps.items[k];
+      if (k > start && /Heading/i.test(p.style || '')) break;
+      out.push({ paragraphIndex: k, style: p.style, text: (p.text || '').slice(0, 500) });
+    }
+    return { success: true, paragraphs: out };
+  });
+
+  if (name === 'edit_doc_text') return await Word.run(async c => {
+    const sr = c.document.body.search(a.oldText, { matchCase: true });
+    c.load(sr, 'items'); await c.sync();
+    if (!sr.items.length) return { success: false, error: 'oldText not found — use search_doc_text/read_doc_section first, copy text exactly.' };
+    sr.items[0].insertText(a.newText, 'Replace');
+    await c.sync();
+    return { success: true, appliedAs: 'direct' };
+  });
+
+  if (name === 'insert_text') return await Word.run(async c => {
+    const body = c.document.body;
+    let para;
+    if (a.afterParagraphIndex !== undefined) {
+      const ps = body.paragraphs; ps.load('items'); await c.sync();
+      const anchor = ps.items[Math.min(a.afterParagraphIndex, ps.items.length - 1)];
+      para = anchor.insertParagraph('', 'After');
+    } else {
+      para = body.insertParagraph('', 'End');
+    }
+    para.insertText(a.text || '', 'End');
+    if (a.styleBuiltIn) {
+      try { para.styleBuiltIn = Word.BuiltInStyleName[a.styleBuiltIn] || a.styleBuiltIn; } catch (e) {}
+    }
+    await c.sync();
+    return { success: true };
+  });
+
+  if (name === 'insert_table') return await Word.run(async c => {
+    const data = a.data; if (!data || !data.length) return { success: false, error: 'no data' };
+    const carrier = c.document.body.insertParagraph('', 'End');
+    carrier.styleBuiltIn = 'Normal';
+    const table = carrier.insertTable(data.length, data[0].length, 'After', data);
+    table.styleBuiltIn = 'TableGrid';
+    try {
+      const hdr = table.rows.items[0];
+      hdr.cells.load('items'); await c.sync();
+      hdr.cells.items.forEach(cell => { cell.body.font.bold = true; });
+    } catch (e) {}
+    await c.sync();
+    return { success: true, rows: data.length, cols: data[0].length };
+  });
+
+  if (name === 'insert_image') return await Word.run(async c => {
+    const b64 = btoa(unescape(encodeURIComponent(a.mermaid)));
+    const r = await fetch('https://mermaid.ink/img/' + encodeURIComponent(b64) + '?type=png&width=' + (a.width || 480));
+    if (!r.ok) return { success: false, error: 'mermaid render failed: ' + r.status };
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    let bin = ''; for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const para = c.document.body.insertParagraph('', 'End');
+    para.insertInlinePictureFromBase64(btoa(bin), 'End');
+    await c.sync();
+    return { success: true };
+  });
+
+  if (name === 'execute_office_js') return await Word.run(async c => {
+    const fn = new Function('context', 'return (async () => {' + a.code + '})()');
+    const result = await fn(c);
+    await c.sync();
+    return { success: true, result: result === undefined ? null : result };
+  });
+
+  if (name === 'refresh_doc_state') return { success: true, state: await docState() };
+  return { success: false, error: 'unknown tool ' + name };
+}
+
+// ---------------- context injection ----------------
+async function docState() {
+  try {
+    return await Word.run(async c => {
+      const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
+      ps.items.forEach(p => { p.load('text'); p.load('style'); });
+      await c.sync();
+      const lines = [];
+      ps.items.slice(0, 200).forEach((p, i) => {
+        const t = (p.text || '').trim(); if (!t) return;
+        lines.push(`[${i}] (${p.style}) ${t.slice(0, 150)}`);
+      });
+      return `platform: ${Office.context.platform === Office.PlatformType.OfficeOnline ? 'Word Web' : 'Word Desktop'}\nparagraphs:\n${lines.join('\n')}`;
+    });
+  } catch (e) { return null; }
+}
+
+// ---------------- UI ----------------
+function user(t) { addEl('user', t); }
+function assistant(t) { addEl('assistant', t); }
+function tool(t) { addEl('tool', t); }
+function sys(t) { addEl('sys', t); }
+function addEl(cls, t) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + cls; el.textContent = t;
+  $('chat').appendChild(el); $('chat').scrollTop = 1e9;
+}
+function setBusy(b) { ['send', 'prompt'].forEach(i => $(i).classList.toggle('busy', b)); }
+</script>
+</body>
+</html>
