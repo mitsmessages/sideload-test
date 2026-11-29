@@ -132,7 +132,7 @@
 // auto-reload guard: if the freshly served HTML has a different VERSION than the
 // copy that ran last time, reload once to clear any stale cached UI
 try {
-  const V = '3.1';
+  const V = '3.2';
   if (localStorage.getItem('agentVer') && localStorage.getItem('agentVer') !== V && !sessionStorage.getItem('reloadedOnce')) {
     sessionStorage.setItem('reloadedOnce', '1');
     location.reload();
@@ -140,7 +140,7 @@ try {
 } catch (e) {}
 const API = 'https://api.x.ai/v1';
 const CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
-const VERSION = '3.1 · tools: search/read/edit/insert/table/list/diagram/format/pagebreak/vision(image+pdf)/imagine/history';
+const VERSION = '3.2 · vision via OOXML package route';
 const $ = id => document.getElementById(id);
 const psScript = [
   "$cid='" + CLIENT_ID + "';",
@@ -471,7 +471,18 @@ async function runTool(name, a) {
     return { success: true, result: result === undefined ? null : result };
   });
 
-  if (name === 'read_pictures') return await Word.run(async c => {
+  if (name === 'read_pictures') {
+    const direct = await extractPicturesDirect(a);
+    if (direct) return direct;
+    return await extractPicturesViaOoxml(a);
+  }
+  return { success: false, error: 'unknown tool ' + name };
+}
+
+// --- picture extraction, route 1: getBase64ImageSlice (desktop Word) ---
+async function extractPicturesDirect(a) {
+  try {
+    return await Word.run(async c => {
     const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
     const withPics = [];
     for (const p of ps.items) p.inlinePictures.load('items');
@@ -500,9 +511,71 @@ async function runTool(name, a) {
       }
       if (imgs.length >= max) break;
     }
-    if (!imgs.length) return { success: false, error: 'Could not extract image bytes (getBase64ImageSlice unsupported in this host).' };
+    if (!imgs.length) return null;   // fall through to the OOXML route
     return { success: true, _vision: imgs, imagesFound: imgs.length };
   });
+  } catch (e) { return null; }
+}
+
+// --- picture extraction, route 2: OOXML package + JSZip (works in Word web & desktop) ---
+async function extractPicturesViaOoxml(a) {
+  try {
+    if (!window.JSZip) {
+      await new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+        s.onload = res; s.onerror = () => rej(new Error('JSZip load failed'));
+        document.head.appendChild(s);
+      });
+    }
+    // export the document as an OOXML package
+    const parts = await new Promise((res, rej) => {
+      Office.context.document.getFileAsync(Office.FileType.Ooxml, { sliceSize: 4 * 1024 * 1024 }, r => {
+        if (r.status === 'failed') { rej(new Error((r.error && r.error.message) || 'export failed')); return; }
+        const f = r.value, chunks = []; let got = 0;
+        const next = () => {
+          if (got >= f.sliceCount) { f.closeAsync(() => res(chunks)); return; }
+          f.getSliceAsync(got, s => {
+            if (s.status === 'failed') { f.closeAsync(); rej(new Error('slice failed')); return; }
+            chunks.push(s.data); got++; next();
+          });
+        };
+        next();
+      });
+    });
+    const bin = atob(parts.join(''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const zip = await window.JSZip.loadAsync(bytes);
+
+    // map rIds -> media targets
+    const relsXml = await zip.file('word/_rels/document.xml.rels').async('string');
+    const relMap = {};
+    for (const m of relsXml.matchAll(/Id="([^"]+)"[^>]*Target="([^"]+)"[^>]*Type="[^"]*image"/g)) relMap[m[1]] = m[2];
+
+    // images in document order
+    const docXml = await zip.file('word/document.xml').async('string');
+    const rIds = [];
+    for (const m of docXml.matchAll(/r:embed="(rId\d+)"/g)) { if (relMap[m[1]] && !rIds.includes(m[1])) rIds.push(m[1]); }
+
+    const max = Math.min(a.maxImages || 3, 4, rIds.length);
+    const imgs = [];
+    for (const rId of rIds.slice(0, max)) {
+      let target = relMap[rId].replace(/^\//, '');
+      if (!target.startsWith('word/media')) target = 'word/' + target;
+      const f = zip.file(target);
+      if (!f) continue;
+      const data = await f.async('base64');
+      const ext = (target.split('.').pop() || 'png').toLowerCase();
+      const mime = ext === 'jpg' || ext === 'jpeg' ? 'jpeg' : ext === 'gif' ? 'gif' : 'png';
+      imgs.push({ base64: data, mime });
+    }
+    if (!imgs.length) return { success: false, error: 'No embedded images found in the document media. If the picture is floating (text-wrapped), right-click → Wrap Text → In Line with Text, then retry.' };
+    return { success: true, _vision: imgs, imagesFound: imgs.length, note: 'Images extracted from the document package (in document order).' };
+  } catch (e) {
+    return { success: false, error: 'OOXML route failed: ' + e.message };
+  }
+}
 
   if (name === 'format_paragraphs') return await Word.run(async c => {
     const ps = c.document.body.paragraphs; ps.load('items'); await c.sync();
