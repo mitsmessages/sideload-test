@@ -279,7 +279,7 @@ async function agentLoop() {
           role: 'user',
           content: [
             { type: 'text', text: 'These are the images extracted from the document (in order):' },
-            ...result._vision.map(im => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + im.base64 } }))
+            ...result._vision.map(im => ({ type: 'image_url', image_url: { url: 'data:image/' + (im.mime || 'png') + ';base64,' + im.base64 } }))
           ]
         });
       } else {
@@ -295,8 +295,8 @@ const ADDENDUM = `# Environment addendum (this client)
 The tools actually available to you in this session are:
 search_doc_text, read_doc_section, edit_doc_text, insert_text, insert_table, insert_image (mermaid),
 edit_doc_list, ask_user_question, plan_steps, execute_office_js, read_pictures (vision on embedded images),
-format_paragraphs, insert_page_break, refresh_doc_state.
-Tools mentioned elsewhere (propose_doc_edits, explain_edits, verify_doc, verify_doc_visual, imagine_image, read_plugin_file, collapse_blank_paragraphs) are NOT available — accomplish their intent with the tools above instead (e.g. staged edits via edit_doc_text, image requests explained to the user).
+format_paragraphs, insert_page_break, imagine_image (AI image generation), verify_doc_visual (render pages and visually review), refresh_doc_state.
+Tools mentioned elsewhere (propose_doc_edits, explain_edits, verify_doc, read_plugin_file, collapse_blank_paragraphs) are NOT available — accomplish their intent with the tools above instead (e.g. staged edits via edit_doc_text).
 Professional formatting: use format_paragraphs for consistent styles/fonts/spacing (e.g. body Calibri 11, spacingAfter 6, justified body; Title style + Heading1/2/3 hierarchy), insert_page_break for section starts, and give tables a clean look (bold header row is automatic; keep columns narrow and meaningful).`;
 
 const TOOLS = [
@@ -312,6 +312,8 @@ const TOOLS = [
   { type: 'function', function: { name: 'execute_office_js', description: 'Run Office.js JavaScript inside Word.run() for formatting/structural edits other tools cannot do. `context` is in scope — use context.document. Await context.sync() before reading loaded values.', parameters: { type: 'object', properties: { code: { type: 'string' }, explanation: { type: 'string' } }, required: ['code'] } } },
   { type: 'function', function: { name: 'format_paragraphs', description: 'Apply professional formatting to paragraphs: built-in styles (Title/Heading1-3/Normal/Quote/IntenseQuote), font family/size, bold/italic, alignment, spacing, color, and page breaks. Use to give the document a consistent professional look — e.g. set every Heading1, normalize body font to Calibri 11, justify body text.', parameters: { type: 'object', properties: { paragraphIndex: { type: 'number', description: 'single paragraph; omit to apply to the whole document' }, styleBuiltIn: { type: 'string', description: 'Title|Heading1|Heading2|Heading3|Normal|Quote|IntenseQuote|ListBullet|ListNumber|Subtitle' }, fontName: { type: 'string' }, fontSize: { type: 'number', description: 'points' }, bold: { type: 'boolean' }, italic: { type: 'boolean' }, align: { type: 'string', description: 'left|center|right|justified' }, spacingAfter: { type: 'number', description: 'points after paragraph' }, spacingBefore: { type: 'number' }, color: { type: 'string', description: 'hex like 1F3864' }, pageBreakAfter: { type: 'boolean' } }, required: [] } } },
   { type: 'function', function: { name: 'insert_page_break', description: 'Insert a page break (start new page), optionally before a given paragraph index. Use for chapter/section starts and putting content on its own page.', parameters: { type: 'object', properties: { beforeParagraphIndex: { type: 'number' } }, required: [] } } },
+  { type: 'function', function: { name: 'imagine_image', description: 'Generate an AI image from a text description and insert it into the document (uses Grok image generation). Use when the user explicitly asks to generate/create an image or wants an illustration placed in the document.', parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'detailed image description' }, width: { type: 'number', description: 'display width pt, default 300' } }, required: ['prompt'] } } },
+  { type: 'function', function: { name: 'verify_doc_visual', description: 'Render the document pages as images and review them visually (fresh-context check). Use after big edits to catch font inconsistencies, broken headings, stray blank lines, overlapping layout. Returns a visual critique you should then fix.', parameters: { type: 'object', properties: { maxPages: { type: 'number', description: 'pages to render, default 3' }, focus: { type: 'string', description: 'what to check for' } }, required: [] } } },
   { type: 'function', function: { name: 'read_pictures', description: 'Extract the actual images embedded in the document (screenshots, diagrams, charts pasted as pictures) and send them to you as vision input. Returns base64 images the user can then be asked about. Use whenever the user asks about a picture, diagram, chart, or screenshot in the document.', parameters: { type: 'object', properties: { maxImages: { type: 'number', description: 'max images to extract, default 3' } }, required: [] } } },
   { type: 'function', function: { name: 'refresh_doc_state', description: 'Re-read the document outline/state after edits, so later operations anchor correctly.', parameters: { type: 'object', properties: {} } } }
 ];
@@ -517,8 +519,94 @@ async function runTool(name, a) {
     return { success: true };
   });
 
+  if (name === 'imagine_image') {
+    const r = await fetch(API + '/images/generations', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'grok-2-image', prompt: a.prompt, n: 1, response_format: 'b64_json' })
+    });
+    if (!r.ok) {
+      const t = await r.text();
+      return { success: false, error: 'image API ' + r.status + ': ' + t.slice(0, 200) + (r.status === 404 ? ' (model/endpoint may not be entitled for this token)' : '') };
+    }
+    const j = await r.json();
+    let b64 = (j.data && j.data[0] && j.data[0].b64_json) || '';
+    if (!b64 && j.data && j.data[0] && j.data[0].url) {
+      try { const ir = await fetch(j.data[0].url); const buf = new Uint8Array(await ir.arrayBuffer()); let bin=''; for (let i=0;i<buf.length;i++) bin += String.fromCharCode(buf[i]); b64 = btoa(bin); } catch (e) {}
+    }
+    if (!b64) return { success: false, error: 'no image returned' };
+    return await Word.run(async c => {
+      const para = c.document.body.insertParagraph('', 'End');
+      const pic = para.insertInlinePictureFromBase64(b64, 'End');
+      try { if (a.width) { pic.load('width'); await c.sync(); pic.width = a.width; } } catch (e) {}
+      await c.sync();
+      return { success: true };
+    });
+  }
+
+  if (name === 'verify_doc_visual') {
+    let pdfB64;
+    try { pdfB64 = await docPdfBase64(); }
+    catch (e) { return { success: false, error: 'PDF export failed: ' + e.message }; }
+    if (!pdfB64 || pdfB64.length < 100) return { success: false, error: 'empty PDF export' };
+    let pages;
+    try { pages = await pdfToImages(pdfB64, a.maxPages || 3); }
+    catch (e) { return { success: false, error: 'PDF render failed: ' + e.message }; }
+    if (!pages.length) return { success: false, error: 'no pages rendered' };
+    return {
+      success: true,
+      _vision: pages.map((b64, i) => ({ paragraphIndex: -(i + 1), base64: b64, mime: 'jpeg' })),
+      imagesFound: pages.length,
+      note: 'Page images attached; review for ' + (a.focus || 'font inconsistencies, broken headings, stray blank paragraphs, numbering restarts, cramped spacing')
+    };
+  }
+
   if (name === 'refresh_doc_state') return { success: true, state: await docState() };
   return { success: false, error: 'unknown tool ' + name };
+}
+
+// ---------------- page rendering (verify_doc_visual) ----------------
+function docPdfBase64() {
+  return new Promise((res, rej) => {
+    Office.context.document.getFileAsync(Office.FileType.Pdf, { sliceSize: 4 * 1024 * 1024 }, r => {
+      if (r.status === 'failed') { rej(new Error((r.error && r.error.message) || 'export failed')); return; }
+      const f = r.value, parts = []; let got = 0;
+      const next = () => {
+        if (got >= f.sliceCount) { f.closeAsync(() => res(parts.join(''))); return; }
+        f.getSliceAsync(got, s => {
+          if (s.status === 'failed') { f.closeAsync(); rej(new Error('slice failed')); return; }
+          parts.push(s.data); got++; next();
+        });
+      };
+      next();
+    });
+  });
+}
+async function pdfToImages(pdfB64, maxPages) {
+  if (!window.pdfjsLib) {
+    await new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      s.onload = res; s.onerror = () => rej(new Error('pdf.js load failed'));
+      document.head.appendChild(s);
+    });
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+  const bin = atob(pdfB64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const doc = await window.pdfjsLib.getDocument({ data: bytes }).promise;
+  const out = [];
+  const n = Math.min(maxPages, doc.numPages);
+  for (let i = 1; i <= n; i++) {
+    const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale: 1.1 });
+    const canvas = document.createElement('canvas');
+    canvas.width = vp.width; canvas.height = vp.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    out.push(canvas.toDataURL('image/jpeg', 0.6).split(',')[1]);
+  }
+  return out;
 }
 
 // ---------------- context ----------------
