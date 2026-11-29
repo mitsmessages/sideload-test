@@ -130,6 +130,7 @@
 <script>
 const API = 'https://api.x.ai/v1';
 const CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
+const VERSION = '3.1 · tools: search/read/edit/insert/table/list/diagram/format/pagebreak/vision(image+pdf)/imagine/history';
 const $ = id => document.getElementById(id);
 const psScript = [
   "$cid='" + CLIENT_ID + "';",
@@ -182,6 +183,7 @@ async function boot() {
     if (!model || !list.includes(model)) { model = list[0]; localStorage.setItem('grokModel', model); }
     sel.onchange = () => { model = sel.value; localStorage.setItem('grokModel', model); };
     renderEmpty();
+    note('Grok Office v' + VERSION);
   } catch (e) { reauth('Network/CORS error: ' + e.message); }
 }
 function reauth(msg) {
