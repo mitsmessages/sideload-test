@@ -129,6 +129,15 @@
   </div>
 
 <script>
+// auto-reload guard: if the freshly served HTML has a different VERSION than the
+// copy that ran last time, reload once to clear any stale cached UI
+try {
+  const V = '3.1';
+  if (localStorage.getItem('agentVer') && localStorage.getItem('agentVer') !== V && !sessionStorage.getItem('reloadedOnce')) {
+    sessionStorage.setItem('reloadedOnce', '1');
+    location.reload();
+  } else { localStorage.setItem('agentVer', V); sessionStorage.removeItem('reloadedOnce'); }
+} catch (e) {}
 const API = 'https://api.x.ai/v1';
 const CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
 const VERSION = '3.1 · tools: search/read/edit/insert/table/list/diagram/format/pagebreak/vision(image+pdf)/imagine/history';
