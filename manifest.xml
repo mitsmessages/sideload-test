@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp
+  xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:type="TaskPaneApp">
+  <Id>7f1a2b3c-4d5e-4f6a-8b9c-0a1b2c3d4e5f</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>Sideload Test</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Sideload Test" />
+  <Description DefaultValue="Minimal add-in to verify sideloading works." />
+  <IconUrl DefaultValue="https://cdn-icons-png.flaticon.com/32/1346/1346370.png" />
+  <AppDomains>
+    <AppDomain>https://mitsmessages.github.io</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Workbook" />
+  </Hosts>
+  <Requirements>
+    <Sets DefaultMinVersion="1.1">
+      <Set Name="ExcelApi" MinVersion="1.1" />
+    </Sets>
+  </Requirements>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://mitsmessages.github.io/sideload-test/taskpane.html" />
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>
