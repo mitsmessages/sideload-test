@@ -184,8 +184,13 @@ async function boot() {
     if (!model || !list.includes(model)) { model = list[0]; localStorage.setItem('grokModel', model); }
     sel.onchange = () => { model = sel.value; localStorage.setItem('grokModel', model); };
     renderEmpty();
-    $('verBadge').textContent = 'v' + VERSION.split(' ')[0];
-    note('Grok Office v' + VERSION);
+    const eLogo = $('chat').querySelector('.empty .logo');
+    if (eLogo) {
+      const v = document.createElement('div');
+      v.style.cssText = 'font-size:10px; color:var(--muted);';
+      v.textContent = 'v' + VERSION.split(' ')[0];
+      eLogo.after(v);
+    }
   } catch (e) { reauth('Network/CORS error: ' + e.message); }
 }
 function reauth(msg) {
